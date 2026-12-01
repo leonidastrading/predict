@@ -46,6 +46,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   "data.fred": "FRED released figures (needs FRED_API_KEY)",
   "fees.kalshi": "Kalshi fee model against the fees on your real fills (daily)",
   "attention.wikipedia": "Wikipedia pageviews for politics and culture subjects (daily, logged only)",
+  "data.official": "Official data: NY Fed rates, Treasury yields, mortgage rates, global temperature, earthquakes, hurricanes",
   "fees.polyus": "Polymarket US fee model against real fills (not checkable: no fee on trade records)",
   ai: "AI model calls",
 };
@@ -126,6 +127,7 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "data.fred": 12 * 60,
   "fees.kalshi": 26 * 60,
   "attention.wikipedia": 26 * 60,
+  "data.official": 8 * 60,
   "fees.polyus": 26 * 60,
 };
 

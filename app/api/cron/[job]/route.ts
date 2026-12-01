@@ -9,6 +9,7 @@ import { runGapScan, runPairs } from "@/jobs/gap";
 import { runNews } from "@/jobs/news";
 import { runProbe } from "@/jobs/probe";
 import { runFees } from "@/jobs/fees";
+import { runOfficial } from "@/jobs/official";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 import { runWeather } from "@/jobs/weather";
@@ -31,6 +32,7 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   news: runNews,
   probe: runProbe,
   fees: runFees,
+  official: runOfficial,
 };
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string }> }) {

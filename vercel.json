@@ -52,6 +52,10 @@
     {
       "path": "/api/cron/fees",
       "schedule": "53 * * * *"
+    },
+    {
+      "path": "/api/cron/official",
+      "schedule": "29 * * * *"
     }
   ]
 }

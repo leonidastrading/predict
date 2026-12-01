@@ -23,6 +23,12 @@ export const NEWS_FEEDS = [
   },
   // CNBC refuses the build container but answers from Vercel (probe, 2026-12-01).
   { key: "cnbc.top", name: "CNBC", url: "https://www.cnbc.com/id/100003114/device/rss/rss.html" },
+  // Executive orders, proclamations and memoranda, from the Federal Register's own API (RSS form).
+  {
+    key: "fedreg.presdocs",
+    name: "Federal Register, presidential documents",
+    url: "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Btype%5D%5B%5D=PRESDOCU&order=newest",
+  },
   { key: "prnewswire", name: "PR Newswire press releases", url: "https://www.prnewswire.com/rss/news-releases-list.rss" },
   { key: "bls.latest", name: "Bureau of Labor Statistics releases", url: "https://www.bls.gov/feed/bls_latest.rss" },
 ] as const;
