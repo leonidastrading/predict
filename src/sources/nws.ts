@@ -11,10 +11,13 @@
 // The service asks callers to identify themselves with a User-Agent; the
 // app's generic one is sent, with no personal contact details.
 
+import { contactUserAgent } from "@/lib/contact";
 import { getJson, type GetOptions } from "@/lib/http";
 
 export const NWS_BASE = "https://api.weather.gov";
-const ACCEPT = { accept: "application/geo+json, application/ld+json, application/json" };
+const ACCEPT_TYPES = "application/geo+json, application/ld+json, application/json";
+/** The service asks callers to identify themselves; the owner's contact comes from CONTACT_EMAIL in Vercel. */
+const ACCEPT = () => ({ accept: ACCEPT_TYPES, "user-agent": contactUserAgent() });
 
 export interface StationInfo {
   /** For example "KNYC". */
@@ -46,7 +49,7 @@ export function parseStation(stationId: string, station: unknown, point: unknown
 
 export async function fetchStation(stationId: string, opts: GetOptions): Promise<StationInfo> {
   if (!/^[A-Z]{4}$/.test(stationId)) throw new Error(`"${stationId}" is not a station id`);
-  const o = { retries: 1, ...opts, headers: ACCEPT };
+  const o = { retries: 1, ...opts, headers: ACCEPT() };
   const station = await getJson<{ geometry?: { coordinates?: number[] } }>(`${NWS_BASE}/stations/${stationId}`, o);
   const [lon, lat] = station.geometry?.coordinates ?? [];
   if (typeof lon !== "number" || typeof lat !== "number") throw new Error(`NWS station ${stationId}: no position in the reply`);
@@ -139,7 +142,7 @@ export function parseGridTemps(json: unknown, timeZone: string): DailyTemp[] {
 export const gridUrl = (s: Pick<StationInfo, "gridId" | "gridX" | "gridY">) => `${NWS_BASE}/gridpoints/${s.gridId}/${s.gridX},${s.gridY}`;
 
 export async function fetchGridTemps(s: StationInfo, opts: GetOptions): Promise<DailyTemp[]> {
-  return parseGridTemps(await getJson<unknown>(gridUrl(s), { retries: 1, timeoutMs: 20_000, ...opts, headers: ACCEPT }), s.timeZone);
+  return parseGridTemps(await getJson<unknown>(gridUrl(s), { retries: 1, timeoutMs: 20_000, ...opts, headers: ACCEPT() }), s.timeZone);
 }
 
 // ---- the daily climate report ----
@@ -180,7 +183,7 @@ export async function fetchClimateList(location: string, opts: GetOptions): Prom
   if (!/^[A-Z]{3}$/.test(location)) throw new Error(`"${location}" is not a climate report location`);
   const res = await getJson<{ "@graph"?: { id?: unknown; issuanceTime?: unknown }[] }>(
     `${NWS_BASE}/products/types/CLI/locations/${location}`,
-    { retries: 1, ...opts, headers: ACCEPT },
+    { retries: 1, ...opts, headers: ACCEPT() },
   );
   return (res["@graph"] ?? [])
     .filter((x): x is ClimateListing => typeof x.id === "string" && typeof x.issuanceTime === "string")
@@ -191,7 +194,7 @@ export const productUrl = (id: string) => `${NWS_BASE}/products/${id}`;
 
 export async function fetchClimateReport(id: string, opts: GetOptions): Promise<ClimateReport> {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("not a product id");
-  const res = await getJson<{ productText?: unknown }>(productUrl(id), { retries: 1, ...opts, headers: ACCEPT });
+  const res = await getJson<{ productText?: unknown }>(productUrl(id), { retries: 1, ...opts, headers: ACCEPT() });
   if (typeof res.productText !== "string") throw new Error("NWS climate report: no text in the reply");
   return parseClimateReport(res.productText);
 }

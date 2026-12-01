@@ -1,3 +1,4 @@
+import { contactUserAgent } from "@/lib/contact";
 import { getJson, type GetOptions } from "@/lib/http";
 
 // Wikipedia attention, logged only (no calls). Two public Wikimedia APIs:
@@ -5,11 +6,13 @@ import { getJson, type GetOptions } from "@/lib/http";
 // - wikimedia.org/api/rest_v1/metrics/pageviews/per-article: daily views of
 //   an article by people (agent "user"), as items[].timestamp (YYYYMMDD00)
 //   and items[].views.
-// Wikimedia asks automated clients to send a descriptive User-Agent. This one
-// names the tool only; the owner has not given contact details to send.
+// Wikimedia asks automated clients to send a descriptive User-Agent with a way
+// to reach the operator: the owner's contact comes from CONTACT_EMAIL in Vercel.
 
-export const WIKI_UA = "PredictPaperScout/0.1 (personal research tool; read-only)";
-const HEADERS = { "user-agent": WIKI_UA, "api-user-agent": WIKI_UA };
+const headers = () => {
+  const ua = contactUserAgent();
+  return { "user-agent": ua, "api-user-agent": ua };
+};
 
 /** A market subject that reads like a name: two to five capitalised words, nothing else. */
 export function looksLikeName(s: string | null | undefined): string | null {
@@ -22,7 +25,7 @@ export function looksLikeName(s: string | null | undefined): string | null {
 /** The article a name opens on Wikipedia, or null. */
 export async function resolveArticle(name: string, opts: GetOptions): Promise<string | null> {
   const url = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(name)}&limit=1&namespace=0&format=json`;
-  const j = await getJson<[string, string[], string[], string[]]>(url, { ...opts, headers: HEADERS });
+  const j = await getJson<[string, string[], string[], string[]]>(url, { ...opts, headers: headers() });
   return j?.[1]?.[0] ?? null;
 }
 
@@ -45,5 +48,5 @@ export async function fetchPageviews(article: string, days: number, opts: GetOpt
   const start = new Date(end.getTime() - (days - 1) * 86_400_000);
   const title = encodeURIComponent(article.replace(/ /g, "_"));
   const url = `https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${title}/daily/${ymd(start)}/${ymd(end)}`;
-  return parsePageviews(await getJson(url, { ...opts, headers: HEADERS }));
+  return parsePageviews(await getJson(url, { ...opts, headers: headers() }));
 }
