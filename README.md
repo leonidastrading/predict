@@ -28,11 +28,22 @@ Research, not advice.
 | `kalshi-catalogue` | 5 min | Walks all open Kalshi markets once an hour, resuming where it stopped; logs catalogue changes and list prices (on change). |
 | `polyus-catalogue` | 10 min | The same for Polymarket US. |
 | `books` | 5 min | Order books (top 5 levels) for watched markets. |
-| `watchlist` | hourly | Picks the watched markets from Settings. |
+| `watchlist` | hourly | Picks the watched markets from Settings. Each venue's list is also re-picked as soon as its hourly pass finishes, and when the watch settings are saved. |
 | `resolutions` | 30 min | Results as published by each venue. |
 
 Each job has a 40-second budget, saves its place, and continues next run.
-Every job reports to Source Health; failures and fallbacks are logged.
+A job holds a lease while it runs, so two runs of the same job never overlap.
+Every job reports to Source Health; failures and fallbacks are logged, and
+each run writes a one-line summary to the Vercel logs (counts and errors only).
+
+To run a job by hand, use the Vercel CLI while signed in as the owner:
+
+```bash
+vercel crons run /api/cron/watchlist
+```
+
+Database changes go in a new numbered migration in `src/db/migrations.ts`;
+a migration that has shipped is never edited (`tests/migrations.test.ts`).
 
 ## Owner setup (Vercel)
 

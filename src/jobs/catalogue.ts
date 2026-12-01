@@ -1,6 +1,7 @@
 import { logFallback } from "@/lib/health";
 import { getSettings } from "@/lib/settings";
 import { LIST_HEARTBEAT_MS, latestSeries, recordPass, saveCatalogue, saveSeries, saveSnapshots } from "@/lib/store";
+import { refreshWatchlistAfterPass } from "@/jobs/books";
 import { pause, runJob, type JobContext, type JobResult } from "@/jobs/runner";
 import {
   fetchKalshiEventsPage,
@@ -110,7 +111,7 @@ export async function kalshiCatalogue(ctx: JobContext): Promise<JobResult> {
     await pause(KALSHI_PACE_MS);
   }
   await ctx.saveState(st);
-  const health: JobResult["health"] = [
+  const health: NonNullable<JobResult["health"]> = [
     { source: "kalshi.catalogue", ok: true, detail: { pages: st.pages, markets: st.markets, sportsSkippedBySetting: st.skippedSports, passDone: !!st.done } },
     { source: "kalshi.snapshots", ok: true, detail: { read: processed, changedAndWritten: st.written } },
   ];
@@ -119,6 +120,8 @@ export async function kalshiCatalogue(ctx: JobContext): Promise<JobResult> {
       ? { source: "kalshi.series", ok: false, error: seriesFailed }
       : { source: "kalshi.series", ok: true, detail: { read: seriesRead } },
   );
+  // Volumes are fresh for every Kalshi market right now: re-pick its watch list.
+  if (st.done) health.push(await refreshWatchlistAfterPass("kalshi"));
   return {
     outcome: st.done ? "done" : "partial",
     processed,
@@ -157,14 +160,17 @@ export async function polyCatalogue(ctx: JobContext): Promise<JobResult> {
     await ctx.saveState(st);
   }
   await ctx.saveState(st);
+  const health: NonNullable<JobResult["health"]> = [
+    { source: "polyus.catalogue", ok: true, detail: { pages: st.pages, markets: st.markets, sportsSkippedBySetting: st.skippedSports, passDone: !!st.done } },
+    { source: "polyus.snapshots", ok: true, detail: { read: processed, changedAndWritten: st.written } },
+  ];
+  // The pass is complete: re-pick this venue's watch list from the fresh catalogue.
+  if (st.done) health.push(await refreshWatchlistAfterPass("polyus"));
   return {
     outcome: st.done ? "done" : "partial",
     processed,
     note: st.done ? `pass finished: ${st.markets} markets` : `pass continues next run (${st.markets} so far)`,
-    health: [
-      { source: "polyus.catalogue", ok: true, detail: { pages: st.pages, markets: st.markets, sportsSkippedBySetting: st.skippedSports, passDone: !!st.done } },
-      { source: "polyus.snapshots", ok: true, detail: { read: processed, changedAndWritten: st.written } },
-    ],
+    health,
   };
 }
 

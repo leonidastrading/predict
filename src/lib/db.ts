@@ -73,11 +73,30 @@ export function ensureMigrated(): Promise<void> {
   return migrated;
 }
 
-async function runMigrations(): Promise<void> {
-  const c = await getPool().connect();
+const MIGRATION_LOCK = 741852963;
+
+/** Exported for tests; the app calls ensureMigrated(). */
+export async function runMigrations(): Promise<void> {
+  const p = getPool();
+  // Fast path: everything is already applied, so no lock is needed.
   try {
-    // Serialise concurrent cold starts.
-    await c.query("SELECT pg_advisory_lock(741852963)");
+    const have = new Set(
+      (await p.query<{ version: number }>("SELECT version FROM schema_migrations")).rows.map((r) => r.version),
+    );
+    if (migrations.every((m) => have.has(m.version))) return;
+  } catch (e) {
+    // 42P01 = the table does not exist yet (a brand-new database).
+    if ((e as { code?: string }).code !== "42P01") throw e;
+  }
+  // Apply what is missing inside ONE transaction, serialised by a
+  // transaction-level advisory lock. A session-level lock is not safe here:
+  // the database is reached through a transaction-mode pooler, where a lock
+  // taken by one statement can be left behind on a different connection and
+  // block every later start-up. This lock is released at COMMIT or ROLLBACK.
+  const c = await p.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT pg_advisory_xact_lock($1::bigint)", [MIGRATION_LOCK]);
     await c.query(
       "CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
     );
@@ -86,18 +105,14 @@ async function runMigrations(): Promise<void> {
     );
     for (const m of migrations) {
       if (done.has(m.version)) continue;
-      await c.query("BEGIN");
-      try {
-        await c.query(m.sql);
-        await c.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [m.version, m.name]);
-        await c.query("COMMIT");
-      } catch (e) {
-        await c.query("ROLLBACK");
-        throw e;
-      }
+      await c.query(m.sql);
+      await c.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [m.version, m.name]);
     }
+    await c.query("COMMIT");
+  } catch (e) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw e;
   } finally {
-    await c.query("SELECT pg_advisory_unlock(741852963)").catch(() => {});
     c.release();
   }
 }

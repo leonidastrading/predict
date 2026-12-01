@@ -1,4 +1,6 @@
 // Database migrations, applied in order and recorded in schema_migrations.
+// A migration that has shipped is never edited (tests pin each one by hash);
+// changes go in a new, higher-numbered migration.
 // Append-only tables are guarded by a trigger that rejects UPDATE and DELETE,
 // so a logged record can never be edited or removed, even by a bug.
 
@@ -211,6 +213,16 @@ CREATE TABLE series_versions (
 CREATE INDEX series_versions_series ON series_versions (venue, series_id, id DESC);
 CREATE TRIGGER series_versions_append_only BEFORE UPDATE OR DELETE ON series_versions
   FOR EACH ROW EXECUTE FUNCTION forbid_change();
+`,
+  },
+  {
+    version: 2,
+    name: "job-lease",
+    sql: `
+-- A lease so two runs of the same job can never overlap (a schedule delivered
+-- twice, or a manual run on top of a scheduled one). Cleared when a run ends;
+-- it expires on its own if a run dies.
+ALTER TABLE job_state ADD COLUMN lease_until timestamptz;
 `,
   },
 ];

@@ -4,11 +4,12 @@ import { errorText } from "@/lib/health";
 import { runBooks, runWatchlist } from "@/jobs/books";
 import { runKalshiCatalogue, runPolyCatalogue } from "@/jobs/catalogue";
 import { runResolutions } from "@/jobs/resolutions";
+import type { JobRunSummary } from "@/jobs/runner";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const JOBS: Record<string, () => Promise<unknown>> = {
+const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   "kalshi-catalogue": runKalshiCatalogue,
   "polyus-catalogue": runPolyCatalogue,
   books: runBooks,
@@ -27,7 +28,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string
     const result = await fn();
     // One summary line per run in the platform logs (counts and errors only;
     // nothing here ever contains a key). Source Health holds the same facts.
-    console.log(JSON.stringify({ cron: job, result }));
+    const line = JSON.stringify({ cron: job, result });
+    const anyFailing = result.outcome === "failed" || (result.health ?? []).some((h) => !h.ok);
+    if (anyFailing) console.error(line);
+    else console.log(line);
     return NextResponse.json(result);
   } catch (e) {
     // The job could not even start or record its run (for example the database

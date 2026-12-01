@@ -1,9 +1,10 @@
 import { revalidatePath } from "next/cache";
 import { CATEGORIES } from "@/lib/categories";
-import { healthView, recentEvents } from "@/lib/health";
+import { healthView, recentEvents, reportFailure, reportOk } from "@/lib/health";
 import { getSettings, setSetting } from "@/lib/settings";
 import { fmtET } from "@/lib/time";
 import { HealthTable } from "@/components/HealthPanel";
+import { pickWatchlist } from "@/jobs/books";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,13 @@ async function saveWatch(form: FormData) {
     },
     "changed on the Settings page",
   );
+  // Apply the new settings straight away rather than at the next scheduled pick.
+  try {
+    const r = await pickWatchlist();
+    await reportOk("job.watchlist", { watched: r.watched });
+  } catch (e) {
+    await reportFailure("job.watchlist", e);
+  }
   revalidatePath("/settings");
 }
 
@@ -118,6 +126,10 @@ export default async function SettingsPage() {
           </label>
         </div>
         <button type="submit">Save watch list settings</button>
+        <p className="small muted">
+          Saving picks the watch list again straight away. It is also re-picked for each venue as soon as that
+          venue&apos;s hourly pass finishes.
+        </p>
       </form>
 
       <h2>Catalogue</h2>

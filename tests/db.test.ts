@@ -112,9 +112,11 @@ describe("snapshots and results", () => {
 
 describe("jobs and health", () => {
   it("a crashed job marks its sources failing and Home names them", async () => {
-    await runJob("kalshi.catalogue", ["kalshi.catalogue", "kalshi.snapshots"], async () => {
+    const crashed = await runJob("kalshi.catalogue", ["kalshi.catalogue", "kalshi.snapshots"], async () => {
       throw new Error("HTTP 429 from https://external-api.kalshi.com/trade-api/v2/events");
     });
+    expect(crashed.outcome).toBe("failed");
+    expect(crashed.note).toContain("429");
     const h = await healthView();
     const k = h.find((r) => r.source === "kalshi.catalogue");
     expect(k?.status).toBe("failing");
@@ -142,6 +144,64 @@ describe("jobs and health", () => {
       return { outcome: "done", processed: 0 };
     });
     expect(seen).toBe("abc");
+  });
+
+  it("two runs of the same job never overlap", async () => {
+    let letFirstFinish!: () => void;
+    const gate = new Promise<void>((r) => (letFirstFinish = r));
+    let firstIsInside!: () => void;
+    const inside = new Promise<void>((r) => (firstIsInside = r));
+    let ran = 0;
+    const first = runJob("lease-job", [], async () => {
+      ran += 1;
+      firstIsInside();
+      await gate;
+      return { outcome: "done", processed: 1 };
+    });
+    await inside;
+    const second = await runJob("lease-job", [], async () => {
+      ran += 1;
+      return { outcome: "done", processed: 1 };
+    });
+    expect(second.outcome).toBe("skipped");
+    expect(second.note).toMatch(/another run/);
+    expect(ran).toBe(1);
+    letFirstFinish();
+    expect((await first).outcome).toBe("done");
+    // The lease is released when a run ends, so the next one goes ahead.
+    const third = await runJob("lease-job", [], async () => {
+      ran += 1;
+      return { outcome: "done", processed: 1 };
+    });
+    expect(third.outcome).toBe("done");
+    expect(ran).toBe(2);
+    const runs = await q<{ outcome: string }>("SELECT outcome FROM job_runs WHERE job = 'lease-job' ORDER BY id");
+    expect(runs.map((r) => r.outcome)).toEqual(["skipped", "done", "done"]);
+    // The skipped run is logged, not silent.
+    expect(await q("SELECT 1 FROM source_events WHERE source = 'lease-job' AND kind = 'info'")).toHaveLength(1);
+  });
+
+  it("a lease left behind by a run that died expires on its own, and the saved place survives", async () => {
+    await getPool().query(
+      `INSERT INTO job_state (job, state, lease_until) VALUES ('dead', '{"cursor":"x"}', now() + interval '30 seconds')`,
+    );
+    expect((await runJob("dead", [], async () => ({ outcome: "done", processed: 0 }))).outcome).toBe("skipped");
+    await getPool().query("UPDATE job_state SET lease_until = now() - interval '1 second' WHERE job = 'dead'");
+    let seen: unknown = null;
+    const r = await runJob("dead", [], async (ctx) => {
+      seen = ctx.state.cursor;
+      return { outcome: "done", processed: 0 };
+    });
+    expect(r.outcome).toBe("done");
+    expect(seen).toBe("x");
+  });
+
+  it("a crashed run still releases its lease", async () => {
+    await runJob("crashy", ["crashy"], async () => {
+      throw new Error("boom");
+    });
+    const [row] = await q<{ lease_until: Date | null }>("SELECT lease_until FROM job_state WHERE job = 'crashy'");
+    expect(row?.lease_until).toBeNull();
   });
 
   it("hourly pass: resumes an unfinished pass, waits after a finished one", () => {
@@ -184,5 +244,73 @@ describe("settings and watch list", () => {
     await pickWatchlist();
     const w = await q<{ market_id: string }>("SELECT market_id FROM markets WHERE watched ORDER BY market_id");
     expect(w.map((x) => x.market_id)).toEqual(["fin-1"]);
+  });
+
+  it("re-picks one venue's list without touching the other's, and keeps pinned markets", async () => {
+    const soon = new Date(Date.now() + 5 * 86400_000).toISOString();
+    const p = { ...rec(), marketId: "p-1", closeTime: soon, status: "MARKET_STATUS_OPEN" };
+    const k = { ...rec(), venue: "kalshi" as const, marketId: "K-1", closeTime: soon, status: "active", venueCategory: "Economics" };
+    await saveCatalogue([p, k], policy);
+    // Kalshi markets need enough daily volume to qualify.
+    await saveSnapshots([{ venue: "kalshi", marketId: "K-1", readAt: new Date(), source: "list", yesBid: 0.4, yesAsk: 0.5, noBid: 0.5, noAsk: 0.6, lastPrice: null, yesBidSize: null, yesAskSize: null, yesBids: null, yesAsks: null, volume: 900, volume24h: 500, openInterest: null, status: "active" }]);
+    const watched = async () =>
+      (await q<{ k: string }>("SELECT venue || '|' || market_id AS k FROM markets WHERE watched ORDER BY 1")).map((x) => x.k);
+
+    await pickWatchlist("polyus");
+    expect(await watched()).toEqual(["polyus|p-1"]);
+    await pickWatchlist("kalshi");
+    expect(await watched()).toEqual(["kalshi|K-1", "polyus|p-1"]);
+    await pickWatchlist("polyus"); // re-picking one venue leaves the other alone
+    expect(await watched()).toEqual(["kalshi|K-1", "polyus|p-1"]);
+
+    // A market pinned for a reason (later: a call or a gap pair) survives a re-pick
+    // even when it no longer qualifies; an automatic one does not.
+    await getPool().query("UPDATE markets SET watch_reason = 'call' WHERE market_id = 'p-1'");
+    await setSetting("watch", { ...DEFAULT_SETTINGS.watch, maxDaysToClose: 1 });
+    await pickWatchlist();
+    expect(await watched()).toEqual(["polyus|p-1"]);
+  });
+});
+
+// These rebuild the schema, so they run last.
+describe("migrations on a live database", () => {
+  it("upgrades a database that already has the earlier migrations, keeping its data", async () => {
+    const { migrations } = await import("@/db/migrations");
+    await resetForTests();
+    const p = getPool();
+    // The state production is in today: only migration 1 applied, with data.
+    await p.query(
+      "CREATE TABLE schema_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
+    );
+    await p.query(migrations[0]!.sql);
+    await p.query("INSERT INTO schema_migrations (version, name) VALUES (1, 'foundation')");
+    await p.query(`INSERT INTO job_state (job, state) VALUES ('kalshi.catalogue', '{"cursor":"abc","done":false}')`);
+
+    await ensureMigrated();
+
+    const v = await p.query<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version");
+    expect(v.rows.map((r) => r.version)).toEqual(migrations.map((m) => m.version));
+    const st = await p.query("SELECT state, lease_until FROM job_state WHERE job = 'kalshi.catalogue'");
+    expect(st.rows[0].state).toEqual({ cursor: "abc", done: false });
+    expect(st.rows[0].lease_until).toBeNull();
+    // And the job can take its lease and resume from the saved place.
+    let seen: unknown = null;
+    await runJob("kalshi.catalogue", [], async (ctx) => {
+      seen = ctx.state.cursor;
+      return { outcome: "partial", processed: 0 };
+    });
+    expect(seen).toBe("abc");
+  });
+
+  it("several instances starting at once apply each migration exactly once", async () => {
+    const { migrations } = await import("@/db/migrations");
+    const { runMigrations } = await import("@/lib/db");
+    await resetForTests();
+    await Promise.all([runMigrations(), runMigrations(), runMigrations()]);
+    const v = await getPool().query<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version");
+    expect(v.rows.map((r) => r.version)).toEqual(migrations.map((m) => m.version));
+    // No advisory lock is left behind on any connection.
+    const locks = await getPool().query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory'");
+    expect(locks.rows).toHaveLength(0);
   });
 });

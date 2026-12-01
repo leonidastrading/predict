@@ -1,12 +1,12 @@
-import { q } from "@/lib/db";
+import { q, tx } from "@/lib/db";
 import { errorText, logFallback } from "@/lib/health";
 import { HttpError } from "@/lib/http";
 import { getSettings } from "@/lib/settings";
 import { BOOK_HEARTBEAT_MS, saveSnapshots } from "@/lib/store";
-import { pause, runJob, type JobContext, type JobResult } from "@/jobs/runner";
+import { pause, runJob, type HealthReport, type JobContext, type JobResult } from "@/jobs/runner";
 import { fetchKalshiOrderbooks, kalshiBookSnapshot } from "@/venues/kalshi";
 import { fetchPolyBook, polyBookSnapshot } from "@/venues/polyus";
-import type { Snapshot } from "@/venues/types";
+import type { Snapshot, Venue } from "@/venues/types";
 
 // Order-book snapshots for watched markets, every few minutes. Markets that did
 // not fit in this run's budget are taken first next run (oldest snapshot first).
@@ -103,31 +103,55 @@ export interface WatchCandidate {
   volume_24h: number | null;
 }
 
-/** Choose which markets get frequent order-book snapshots. */
-export async function pickWatchlist(): Promise<{ watched: number }> {
+/**
+ * Choose which markets get frequent order-book snapshots. With a venue, only
+ * that venue's list is re-picked (used right after its hourly pass finishes,
+ * when its volumes are fresh); without one, both are.
+ * The reset and the pick happen in one transaction, so the order-book job
+ * never sees an empty list in between.
+ */
+export async function pickWatchlist(venue?: Venue): Promise<{ watched: number }> {
   const s = await getSettings();
   const w = s.watch;
   const perVenue = Math.max(1, Math.floor(w.maxWatched / 2));
-  // Markets pinned for a reason (a call or gap pair, later steps) stay watched.
-  await q(`UPDATE markets SET watched = false, watch_reason = NULL WHERE watched AND watch_reason = 'auto'`);
-  await q(
-    `WITH ranked AS (
-       SELECT venue, market_id,
-         row_number() OVER (PARTITION BY venue ORDER BY last_volume_24h DESC NULLS LAST, close_time ASC) AS rn
-       FROM markets
-       WHERE NOT resolved
-         AND NOT watched
-         AND (tradable_in_mi OR $1::boolean)
-         AND (close_time IS NULL OR close_time BETWEEN now() + make_interval(hours => $5::int) AND now() + make_interval(days => $2::int))
-         AND (status IS NULL OR status IN ('active','open','MARKET_STATUS_OPEN'))
-         AND (venue = 'polyus' OR COALESCE(last_volume_24h, 0) >= $3::numeric)
-     )
-     UPDATE markets m SET watched = true, watch_reason = 'auto'
-     FROM ranked r WHERE m.venue = r.venue AND m.market_id = r.market_id AND r.rn <= $4`,
-    [w.includeSports, w.maxDaysToClose, w.minVolume24h, perVenue, w.minHoursToClose],
-  );
-  const [row] = await q<{ n: string }>("SELECT count(*)::text AS n FROM markets WHERE watched");
-  return { watched: Number(row?.n ?? 0) };
+  const only = venue ?? null;
+  return tx(async (c) => {
+    // Markets pinned for a reason (a call or gap pair, later steps) stay watched.
+    await c.query(
+      `UPDATE markets SET watched = false, watch_reason = NULL
+       WHERE watched AND watch_reason = 'auto' AND ($1::text IS NULL OR venue = $1::text)`,
+      [only],
+    );
+    await c.query(
+      `WITH ranked AS (
+         SELECT venue, market_id,
+           row_number() OVER (PARTITION BY venue ORDER BY last_volume_24h DESC NULLS LAST, close_time ASC) AS rn
+         FROM markets
+         WHERE NOT resolved
+           AND NOT watched
+           AND ($6::text IS NULL OR venue = $6::text)
+           AND (tradable_in_mi OR $1::boolean)
+           AND (close_time IS NULL OR close_time BETWEEN now() + make_interval(hours => $5::int) AND now() + make_interval(days => $2::int))
+           AND (status IS NULL OR status IN ('active','open','MARKET_STATUS_OPEN'))
+           AND (venue = 'polyus' OR COALESCE(last_volume_24h, 0) >= $3::numeric)
+       )
+       UPDATE markets m SET watched = true, watch_reason = 'auto'
+       FROM ranked r WHERE m.venue = r.venue AND m.market_id = r.market_id AND r.rn <= $4`,
+      [w.includeSports, w.maxDaysToClose, w.minVolume24h, perVenue, w.minHoursToClose, only],
+    );
+    const n = await c.query<{ n: string }>("SELECT count(*)::text AS n FROM markets WHERE watched");
+    return { watched: Number(n.rows[0]?.n ?? 0) };
+  });
+}
+
+/** Re-pick one venue's watch list and say how it went (never throws). */
+export async function refreshWatchlistAfterPass(venue: Venue): Promise<HealthReport> {
+  try {
+    const r = await pickWatchlist(venue);
+    return { source: "job.watchlist", ok: true, detail: { watched: r.watched } };
+  } catch (e) {
+    return { source: "job.watchlist", ok: false, error: `after the ${venue} pass: ${errorText(e)}` };
+  }
 }
 
 export const runWatchlist = () =>
