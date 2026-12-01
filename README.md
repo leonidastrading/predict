@@ -97,6 +97,35 @@ refuses unregistered callers from shared addresses.
   to be measured first. Reddit and Bluesky's public search refuse automated
   reads without an account.
 
+## Added 2026-12-01 (second batch)
+
+- First releases (ALFRED vintages): each inflation figure's first release
+  and the day it came out (`alfred` actuals). The inflation nowcast's track
+  record is measured against these, not revised figures; a month without one
+  falls back to the nowcast file's figure, and each fallback is logged.
+- Weather: the ECMWF ensemble (51 members) from Open-Meteo at each station's
+  own position and local day (`src/sources/openmeteo.ts`). A market's odds are
+  the average of the members' whole-degree share in its range and the NWS
+  forecast's own track record. Kalshi's daily temperature markets settle "according to The
+  Weather Company" for the station their rules name; Polymarket US's settle on
+  the NWS daily climate report. The track record uses the NWS climate report
+  for both.
+- Fees: a daily job checks the fee model against the fees on the owner's
+  real Kalshi fills (`src/jobs/fees.ts`); a difference of more than a cent on
+  any order shows on Source Health. Polymarket US trade records carry no fee.
+- News: the minutes from each headline to the market's first 2-cent move, and
+  the median per feed (Spreads page).
+- Logged only: Wikipedia pageviews for people named in politics and culture
+  markets; Bluesky post counts; Apple's app charts; Google's trending searches;
+  Deribit options-implied odds for bitcoin and ether markets
+  (`src/jobs/options.ts`); PredictIt and Manifold matched by text
+  (`src/jobs/crowds.ts`); official data (`src/jobs/official.ts`): NY Fed SOFR and
+  EFFR, the Treasury yield curve, Freddie Mac mortgage rates, NASA and NOAA
+  global temperature, USGS earthquakes, the National Hurricane Center.
+- Federal Register presidential documents join the news feeds.
+- `src/jobs/probe.ts` asks every source from Vercel once a day (and at once
+  when the list changes) and logs which side refuses.
+
 ## Jobs (Vercel Cron, see `vercel.json`)
 
 | Job | Every | What |
