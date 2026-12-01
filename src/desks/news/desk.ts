@@ -364,6 +364,23 @@ function reasonsText(headline: QueueRow, effect: Effect, why: string, then: Pric
   ].join(" ");
 }
 
+const headlineKey = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * One row per distinct headline text, keeping the order given (newest first).
+ * The same headline carried by two feeds is shown to the model once: twice
+ * would read as more evidence than there is.
+ */
+export function uniqueHeadlines<T extends { n_title: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    const k = headlineKey(r.n_title);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /** The careful reading with the strong model: one request per market, with all its waiting headlines. */
 export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, maxMarkets = 6, clock: () => Date = () => new Date()): Promise<NewsStage> {
   const out = blank();
@@ -405,12 +422,13 @@ export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, max
       continue;
     }
     out.asked += 1;
+    const shown = uniqueHeadlines(rows);
     const res = await aiStructured({
       purpose: "news.final",
       budget: "news",
       model: settings.ai.finalModel,
       system: NEWS_FINAL_SYSTEM,
-      user: newsFinalText(marketOf(newest), then.mid, rows.map(headlineOf)),
+      user: newsFinalText(marketOf(newest), then.mid, shown.map(headlineOf)),
       schema: NewsFinalSchema,
       maxTokens: NEWS_AI_RULES.final.maxTokens,
       effort: NEWS_AI_RULES.final.effort,
@@ -431,7 +449,7 @@ export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, max
     const a = res.value;
     // The gate: news that is not new changes nothing, whatever effect the model named.
     const effect: Effect = a.is_new ? a.effect : "none";
-    const driver = rows[Math.min(rows.length, Math.max(1, Math.round(a.driver))) - 1] ?? newest;
+    const driver = shown[Math.min(shown.length, Math.max(1, Math.round(a.driver))) - 1] ?? newest;
     const p = shiftedProb(then.mid, effect);
     const now = clock();
     const ageMin = (now.getTime() - new Date(newest.first_seen_at).getTime()) / 60_000;
@@ -486,14 +504,15 @@ export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, max
     if (outcome !== "call made") note(outcome);
     for (const row of rows) {
       await logCheck({
-        ...common, row, isNew: a.is_new, effect, reason: row === driver ? a.why : `Read together with the headline this answer rests on. ${a.why}`,
+        ...common, row, isNew: a.is_new, effect,
+        reason: headlineKey(row.n_title) === headlineKey(driver.n_title) ? a.why : `Read together with the headline this answer rests on. ${a.why}`,
         priceThen: then, priceAtCheck, ourProbYes: Math.round(p * 1e4) / 1e4, outcome, callId, aiModel: res.model, promptVersion: NEWS_FINAL_PROMPT_VERSION,
       });
       out.checked += 1;
     }
     logLine({
       newsCheck: {
-        market: clipText(newest.m_title, 110), venue: newest.venue, id: newest.market_id, headlines: rows.map((r) => clipText(r.n_title, 110)),
+        market: clipText(newest.m_title, 110), venue: newest.venue, id: newest.market_id, headlines: shown.map((r) => clipText(r.n_title, 110)),
         isNew: a.is_new, effect, priceThen: then.mid, ours: Math.round(p * 1e4) / 1e4, outcome, why: clipText(a.why, 300), model: res.model,
       },
     });

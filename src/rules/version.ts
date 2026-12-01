@@ -56,8 +56,11 @@ export function rulesManifest() {
       /** Bump "method" when the reading of weather terms or forecasts changes (desks/data/weather.ts, sources/nws.ts). */
       weather: { rules: WEATHER_RULES, method: 1 },
       baselines: { rules: BASE_RULES, desks: BASE_DESKS, method: 1 },
-      /** Bump "method" when the matching or the reading-to-call steps in desks/news change. */
-      news: { rules: NEWS_RULES, feeds: NEWS_FEEDS, aiCalls: NEWS_AI_RULES, method: 1 },
+      /**
+       * Bump "method" when the matching or the reading-to-call steps in desks/news change.
+       * 2: the same headline from two feeds is shown to the careful reading once.
+       */
+      news: { rules: NEWS_RULES, feeds: NEWS_FEEDS, aiCalls: NEWS_AI_RULES, method: 2 },
     },
     /** Prompt id -> fingerprint of its text and answer shape. */
     prompts: { ...PROMPT_FINGERPRINTS, ...NEWS_PROMPT_FINGERPRINTS },

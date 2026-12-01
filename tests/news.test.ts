@@ -19,7 +19,7 @@ const { parseStream } = await import("@/sources/stocktwits");
 const { matchNews } = await import("@/desks/news/match");
 const { NEWS_FEEDS, NEWS_RULES, shiftedProb } = await import("@/desks/news/rules");
 const { NEWS_FINAL_PROMPT_VERSION, NewsFinalSchema, newsFinalText, newsTriageText } = await import("@/desks/news/prompts");
-const { isFresh, newsQueueCounts, priceAt, recentNewsChecks, runNewsFinal, runNewsTriage, saveFeedItems } = await import("@/desks/news/desk");
+const { isFresh, newsQueueCounts, priceAt, recentNewsChecks, runNewsFinal, runNewsTriage, saveFeedItems, uniqueHeadlines } = await import("@/desks/news/desk");
 const { setLiveReaderForTests } = await import("@/desks/single");
 import type { AiBackend, StructuredRequest, StructuredResponse } from "@/lib/ai";
 import type { LiveBooks, Target } from "@/desks/single";
@@ -104,6 +104,17 @@ describe("reading public news feeds", () => {
     expect(isFresh(new Date("2026-12-01T13:00:00Z"), seen)).toBe(false); // an old item on a first read of the feed
     expect(isFresh(new Date("2026-12-01T16:00:00Z"), seen)).toBe(false);
     expect(isFresh(null, seen)).toBe(false);
+  });
+});
+
+describe("the same headline from two feeds", () => {
+  it("is shown to the careful reading once, newest copy kept", () => {
+    const rows = [
+      { id: 1, n_title: "Nvidia CEO Jensen Huang's week on Capitol Hill kicks off with closed-door hearing" },
+      { id: 2, n_title: "Senate Democrats to pick their leader" },
+      { id: 3, n_title: "Nvidia CEO Jensen Huang’s week on Capitol Hill kicks off with closed-door hearing" },
+    ];
+    expect(uniqueHeadlines(rows).map((r) => r.id)).toEqual([1, 2]);
   });
 });
 
