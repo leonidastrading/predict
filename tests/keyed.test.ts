@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   billPage,
+  jsonOrPageText,
   keyFor,
   parseBeaGdp,
   parseBills,
@@ -81,6 +82,10 @@ describe("Census retail", () => {
       { month: "2026-08", level: 700000, pch: null },
       { month: "2026-09", level: 707000, pch: 1 },
     ]);
+  });
+  it("quotes the page Census sends instead of data", () => {
+    expect(() => jsonOrPageText('<html style="x"><head><style>p{}</style><title>Invalid Key</title></head><body><p>A valid key must be included.</p></body></html>', "Census")).toThrow('Census answered with a web page instead of data: "Invalid Key A valid key must be included."');
+    expect(jsonOrPageText('[["a"]]', "Census")).toEqual([["a"]]);
   });
   it("says which columns it lacked", () => {
     expect(() => parseMarts([["cell_value"], ["1"]])).toThrow(/lacks expected columns/);

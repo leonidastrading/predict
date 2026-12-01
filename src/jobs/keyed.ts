@@ -349,7 +349,9 @@ export async function keyedJob(ctx: JobContext): Promise<JobResult> {
   const health: HealthReport[] = [];
   const summary: Record<string, unknown> = {};
   let processed = 0;
-  for (const svc of KEYED_ORDER) {
+  // Longest-waiting first, so a slow or failing service cannot keep the others from their turn.
+  const order = [...KEYED_ORDER].sort((a, b) => (services[a]?.lastTriedAt ?? 0) - (services[b]?.lastTriedAt ?? 0));
+  for (const svc of order) {
     if (!ctx.hasTime(10_000)) break;
     const st = (services[svc] ??= {});
     if (!isDue(st, KEYED_RULES.everyHours[svc], now)) continue;

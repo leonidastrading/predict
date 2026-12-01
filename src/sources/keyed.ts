@@ -1,4 +1,4 @@
-import { getJson, type GetOptions } from "@/lib/http";
+import { getJson, getText, type GetOptions } from "@/lib/http";
 import { num } from "@/lib/num";
 
 // Nine keyed public APIs, read-only (GET only, through lib/http). Each key
@@ -184,7 +184,17 @@ export function retailChanges(rows: MartsRow[], category = "44X72"): { month: st
 export async function fetchMarts(key: string, opts: GetOptions, now: Date = new Date()): Promise<MartsRow[]> {
   const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 6, 1)).toISOString().slice(0, 7);
   const url = `https://api.census.gov/data/timeseries/eits/marts?get=cell_value,time_slot_id,error_data&category_code&data_type_code&seasonally_adj=yes&time=from+${from}&key=${encodeURIComponent(key)}`;
-  return parseMarts(await getJson(url, opts));
+  return parseMarts(jsonOrPageText(await getText(url, opts), "Census"));
+}
+
+/** JSON, or an error that quotes what an HTML page said (Census answers a bad or inactive key with a page). */
+export function jsonOrPageText(body: string, who: string): unknown {
+  const t = body.trim();
+  if (t.startsWith("<")) {
+    const text = t.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    throw new Error(`${who} answered with a web page instead of data: "${text.slice(0, 200)}"`);
+  }
+  return JSON.parse(t);
 }
 export const MARTS_PAGE = "https://www.census.gov/retail/sales.html";
 
@@ -217,7 +227,7 @@ export const EIA_SERIES = {
 export async function fetchEia(key: string, which: keyof typeof EIA_SERIES, opts: GetOptions, length = 10): Promise<EiaRow[]> {
   const s = EIA_SERIES[which];
   const url = `https://api.eia.gov/v2/${s.route}/data/?api_key=${encodeURIComponent(key)}&frequency=${s.frequency}&data[0]=value&${s.facets}&sort[0][column]=period&sort[0][direction]=desc&length=${length}`;
-  return parseEia(await getJson(url, opts));
+  return parseEia(await getJson(url, { timeoutMs: 35_000, ...opts }));
 }
 
 // ---- 5. NOAA NCEI Climate Data Online v2 (cdo-web/webservices/v2) ----
