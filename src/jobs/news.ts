@@ -8,6 +8,7 @@ import { keepFeeChangesFresh } from "@/desks/gap/scan";
 import { newsQueueCounts, readFeeds, runNewsFinal, runNewsTriage } from "@/desks/news/desk";
 import { NEWS_RULES } from "@/desks/news/rules";
 import { STOCKTWITS_SYMBOLS, fetchSentiment, stocktwitsPage } from "@/sources/stocktwits";
+import { BSKY_TERMS, fetchBskyMentions } from "@/sources/apis";
 
 // The news job: read the public feeds and log new headlines; have the AI read
 // the fresh ones that could bear on a watched market; make the calls the
@@ -25,7 +26,7 @@ export const NEWS_BUDGET_MS = 150_000;
  * or the desk dropped.
  */
 export const SENTIMENT_RULES = {
-  source: "Stocktwits public symbol stream",
+  source: "Stocktwits public symbol stream; Bluesky post counts",
   readEveryMinutes: 15,
   makesCalls: false,
 } as const;
@@ -57,6 +58,25 @@ async function logSentiment(opts: { deadline: number }): Promise<{ read: number;
       errors.push(`${symbol}: ${errorText(e)}`);
     }
   }
+  // Bluesky: how often each term is posted (counts only, no post text kept).
+  for (const term of BSKY_TERMS) {
+    try {
+      const m = await fetchBskyMentions(term, opts);
+      await saveForecast({
+        source: "bluesky.search",
+        subject: `mentions:${term}`,
+        value: m.perHour,
+        unit: "posts an hour (newest 100)",
+        detail: { posts: m.posts, newestAt: m.newestAt?.toISOString() ?? null, oldestAt: m.oldestAt?.toISOString() ?? null },
+        url: `https://bsky.app/search?q=${encodeURIComponent(term)}`,
+        sourceTime: m.newestAt,
+      });
+      read += 1;
+    } catch (e) {
+      if (e instanceof OutOfTime) throw e;
+      errors.push(`Bluesky ${term}: ${errorText(e)}`);
+    }
+  }
   return { read, errors };
 }
 
@@ -83,7 +103,7 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
     const s = await logSentiment(opts);
     state.sentimentAt = now;
     await ctx.saveState(state as Record<string, unknown>);
-    const detail = { symbols: STOCKTWITS_SYMBOLS.length, read: s.read, makesCalls: SENTIMENT_RULES.makesCalls, errors: s.errors.length, sampleErrors: s.errors.slice(0, 3) };
+    const detail = { symbols: STOCKTWITS_SYMBOLS.length + BSKY_TERMS.length, read: s.read, makesCalls: SENTIMENT_RULES.makesCalls, errors: s.errors.length, sampleErrors: s.errors.slice(0, 3) };
     health.push(s.read === 0 ? { source: "sentiment.log", ok: false, error: s.errors.slice(0, 3).join(" | ") || "no reading", detail } : { source: "sentiment.log", ok: true, detail });
   }
 

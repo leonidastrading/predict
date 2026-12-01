@@ -47,6 +47,11 @@ export async function getText(url: string, opts: GetOptions = {}): Promise<strin
   return get(url, opts, "text/plain, text/csv, application/rss+xml, application/xml, text/xml, */*", (res) => res.text());
 }
 
+/** The same read-only GET for binary files (spreadsheets). */
+export async function getBuffer(url: string, opts: GetOptions = {}): Promise<Buffer> {
+  return get(url, { timeoutMs: 45_000, ...opts }, "*/*", async (res) => Buffer.from(await res.arrayBuffer()));
+}
+
 async function get<T>(url: string, opts: GetOptions, accept: string, read: (res: Response) => Promise<T>): Promise<T> {
   const retries = opts.retries ?? 3;
   let attempt = 0;

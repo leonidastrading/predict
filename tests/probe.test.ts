@@ -5,7 +5,8 @@ describe("reading a host's answer", () => {
   it("puts each kind of answer in plain words", () => {
     expect(classify(200, "application/rss+xml", "<rss>")).toBe("answers");
     expect(classify(400, "application/json", '{"error_message":"Variable api_key is not set."}')).toBe("needs a key");
-    expect(classify(401, "text/html", "")).toBe("needs a key");
+    expect(classify(401, "text/html", "<title>401 Authorization Required</title>")).toBe("needs a key");
+    expect(classify(401, "text/html", "<title>marketwatch.com</title>")).toBe("refused by the site");
     expect(classify(403, "text/html", "Access Denied")).toBe("refused by the site");
     expect(classify(200, "text/html", "<title>Just a moment...</title>")).toBe("refused by the site");
     expect(classify(429, "text/html", "")).toBe("rate-limited");

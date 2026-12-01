@@ -41,6 +41,9 @@ export const SOURCE_LABELS: Record<string, string> = {
   "news.desk": "News reaction desk (AI reading of fresh headlines)",
   "sentiment.log": "Online sentiment readings (logged only, no calls yet)",
   "probe.hosts": "Which sources answer from Vercel (checked once a day)",
+  "data.nyfed": "New York Fed Staff Nowcast (GDP cross-check)",
+  "data.mpt": "Atlanta Fed Market Probability Tracker (Fed rates, logged only)",
+  "data.fred": "FRED released figures (needs FRED_API_KEY)",
   ai: "AI model calls",
 };
 
@@ -115,6 +118,9 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "news.desk": 30,
   "sentiment.log": 60,
   "probe.hosts": 26 * 60,
+  "data.nyfed": 12 * 60,
+  "data.mpt": 24 * 60,
+  "data.fred": 12 * 60,
 };
 
 export interface HealthView extends HealthRow {

@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { openXlsx } from "@/lib/xlsx";
+import { gdpNowErrorsByDays, parseGdpNowHistory } from "@/sources/fedfiles";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 // The data and forecasts desk and the baselines, against a real Postgres and
@@ -430,6 +432,10 @@ describe("the data and forecasts desk", () => {
       "clevelandfed.nowcast": { triedAt: Date.now(), okAt: Date.now() },
       "chicagofed.cflmi": { triedAt: Date.now(), okAt: Date.now() },
       "atlantafed.gdpnow": { triedAt: Date.now(), okAt: Date.now() },
+      "atlantafed.gdpnow.history": { triedAt: Date.now(), okAt: Date.now() },
+      "nyfed.nowcast": { triedAt: Date.now(), okAt: Date.now() },
+      "atlantafed.mpt": { triedAt: Date.now(), okAt: Date.now() },
+      "fred.releases": { triedAt: Date.now(), okAt: Date.now() },
     };
     // Nothing is due, so nothing is read (and no network is touched).
     expect(await readSources(state, [], {})).toEqual([]);
@@ -437,7 +443,7 @@ describe("the data and forecasts desk", () => {
     expect(periodLabel("2026-11")).toBe("November 2026");
   });
 
-  it("estimates unemployment from the published percentiles and GDP from the published track record", async () => {
+  it("estimates unemployment from the published percentiles and GDP from GDPNow's own track record", async () => {
     const u3Terms = (termsFor(poly({ marketId: "urc-usunemp-sa-november-2026-12-04-gt4pt2pct", rulesPrimary: "for November 2026 is above 4.2%.", raw: { title: "Above 4.2%" } })) as unknown as { terms: never }).terms;
     const cf = parseCflmi(CFLMI);
     const { row: u } = await saveForecast({ source: "chicagofed.cflmi", subject: "us.unrate:2026-11", value: cf.quantiles[50], unit: "percent", detail: { release: cf.release, quantiles: cf.quantiles }, url: null, sourceTime: null });
@@ -449,11 +455,25 @@ describe("the data and forecasts desk", () => {
     const gTerms = (termsFor(kalshi({ seriesId: "KXGDP", title: "Will **real GDP** increase by more than 2.0% in Q4 2026?", subtitle: "Above 2.0%", rulesPrimary: "increases by more than 2.0", closeTime: new Date("2027-01-28T13:29:00Z"), strike: { floor_strike: 2 } })) as unknown as { terms: never }).terms;
     const g = parseGdpNowFeed(GDP_FEED);
     const { row: gf } = await saveForecast({ source: "atlantafed.gdpnow", subject: "us.gdp.saar:2026Q4", value: g.value, unit: "percent, annual rate", detail: { asOfText: g.asOfText }, url: null, sourceTime: g.published });
-    const eg = estimate(gTerms, gf, 58);
-    expect(eg).toMatchObject({ method: "published error" });
-    expect((eg as { p: number }).p).toBeCloseTo(normalCdf((2.9 - 2.05) / 1.65), 4);
-    expect(estimate(gTerms, gf, 100)).toEqual({ skip: "outside the range of GDPNow's published track record" });
-    expect((eg as { why: string }).why).toMatch(/GDPNow estimate for growth in the fourth quarter of 2026 was 2\.9% \(annual rate\) as of its November 25 update, 58 days before/);
+    // GDPNow's own track record at the same distance, from the Atlanta Fed workbook (real file, trimmed).
+    const hist = parseGdpNowHistory(openXlsx(readFileSync(`${__dirname}/fixtures/atlantafed-gdpnow-history.xlsx`)));
+    const byDays = gdpNowErrorsByDays(hist, "2026-11-30", 30);
+    const { row: hf } = await saveForecast({ source: "atlantafed.gdpnow.history", subject: "us.gdp.saar:errors", value: 60, unit: "past quarters", detail: { byDays }, url: null, sourceTime: null });
+    const eg = estimate(gTerms, gf, 20, { gdpHistory: hf, nyfed: null });
+    expect(eg).toMatchObject({ method: "track record" });
+    const n20 = byDays["20"]!.length;
+    const hits = byDays["20"]!.filter((e) => Math.round((2.9 + e) * 10) / 10 > 2.0 + 1e-9).length;
+    expect((eg as { p: number }).p).toBeCloseTo((hits + 1) / (n20 + 2), 6);
+    expect((eg as { why: string }).why).toMatch(/GDPNow estimate for growth in the fourth quarter of 2026 was 2\.9% \(annual rate\) as of its November 25 update, 20 days before/);
+    expect((eg as { why: string }).why).toMatch(/no New York Fed Staff Nowcast/);
+    // Too far out for its own record, or no record at all: no estimate.
+    expect(estimate(gTerms, gf, 45, { gdpHistory: hf })).toEqual({ skip: "GDPNow's own track record at this distance is too short to use" });
+    expect(estimate(gTerms, gf, 20, {})).toEqual({ skip: "GDPNow's own track record at this distance is too short to use" });
+    // The NY Fed nowcast is the cross-check: close agrees, far apart means no call.
+    const { row: near } = await saveForecast({ source: "nyfed.nowcast", subject: "us.gdp.saar:2026Q4", value: 2.99, unit: "percent, annual rate", detail: { asOf: "2026-11-27" }, url: null, sourceTime: null });
+    expect((estimate(gTerms, gf, 20, { gdpHistory: hf, nyfed: near }) as { why: string }).why).toMatch(/New York Fed Staff Nowcast for the same quarter was 2\.99%/);
+    const far = { ...near, value: 1.5 };
+    expect(estimate(gTerms, gf, 20, { gdpHistory: hf, nyfed: far })).toEqual({ skip: "GDPNow and the NY Fed Staff Nowcast differ by more than 1 point" });
   });
 
   it("puts every desk rule into the rules version", () => {

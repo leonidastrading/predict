@@ -16,6 +16,7 @@ import {
 import { NEWS_FEEDS, NEWS_RULES, shiftedProb, type Effect } from "@/desks/news/rules";
 import { callCandidates, type SideChoice } from "@/desks/single";
 import { fetchFeed, type FeedItem } from "@/sources/rss";
+import { alpacaMissing, fetchAlpacaNews } from "@/sources/apis";
 import type { Snapshot } from "@/venues/types";
 
 // The news reaction desk. It logs headlines from public feeds the moment they
@@ -103,10 +104,18 @@ async function universe(): Promise<UniverseRow[]> {
 export async function readFeeds(opts: GetOptions, hasTime: () => boolean): Promise<FeedRead> {
   const out: FeedRead = { feeds: NEWS_FEEDS.length, read: 0, itemsSeen: 0, itemsNew: 0, fresh: 0, queued: 0, errors: [] };
   const fresh: NewRow[] = [];
-  for (const f of NEWS_FEEDS) {
+  // Alpaca's news API joins the feeds once its keys are set in Vercel.
+  const sources: { key: string; name: string; read: () => Promise<FeedItem[]> }[] = NEWS_FEEDS.map((f) => ({
+    key: f.key,
+    name: f.name,
+    read: () => fetchFeed(f.url, opts),
+  }));
+  if (alpacaMissing().length === 0) sources.push({ key: "alpaca", name: "Alpaca news API", read: () => fetchAlpacaNews(opts) });
+  out.feeds = sources.length;
+  for (const f of sources) {
     if (!hasTime()) break;
     try {
-      const items = await fetchFeed(f.url, opts);
+      const items = await f.read();
       out.read += 1;
       out.itemsSeen += items.length;
       const added = await saveFeedItems(f.key, items);

@@ -19,7 +19,22 @@ export const DATA_RULES = {
   /** A forecast is used only if its source was read without error this recently. */
   sourceMaxSilenceHours: 6,
   /** How often each source is read. */
-  readEveryMinutes: { "clevelandfed.nowcast": 60, "chicagofed.cflmi": 30, "atlantafed.gdpnow": 30 },
+  readEveryMinutes: {
+    "clevelandfed.nowcast": 60,
+    "chicagofed.cflmi": 30,
+    "atlantafed.gdpnow": 30,
+    // Added 2026-12-01: GDPNow's own track record, the NY Fed Staff Nowcast, and the
+    // Atlanta Fed Market Probability Tracker (logged only).
+    "atlantafed.gdpnow.history": 720,
+    "nyfed.nowcast": 360,
+    "atlantafed.mpt": 720,
+    // Released figures (first releases) from FRED, once FRED_API_KEY is set in Vercel.
+    "fred.releases": 360,
+  },
+  /** GDP: fewest past quarters at the same distance before GDPNow's own track record is used. */
+  gdpMinQuarters: 30,
+  /** GDP: no call when GDPNow and the NY Fed Staff Nowcast for the quarter differ by more than this many points. */
+  gdpNowcastsMaxGap: 1.0,
   /**
    * One call per view: a market already called is called again only when our
    * own estimate has moved by at least this much (or the side has changed),

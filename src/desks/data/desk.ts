@@ -1,16 +1,18 @@
 import { q } from "@/lib/db";
-import { latestForecast, saveForecast, type ForecastRow } from "@/lib/forecasts";
+import { saveActual, latestForecast, saveForecast, type ForecastRow } from "@/lib/forecasts";
 import { errorText } from "@/lib/health";
 import { OutOfTime, type GetOptions } from "@/lib/http";
 import { pct } from "@/lib/num";
 import { etDay } from "@/lib/time";
-import { gdpNowRmse, probFromError, probFromPercentiles, probFromTrackRecord } from "@/desks/data/model";
+import { probFromPercentiles, probFromTrackRecord } from "@/desks/data/model";
 import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type Indicator } from "@/desks/data/rules";
 import { termsFor, type MarketTerms, type TermsMarket } from "@/desks/data/terms";
 import { callCandidates, type SideChoice } from "@/desks/single";
 import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
 import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, type Change, type NowcastMonth } from "@/sources/clevelandfed";
 import { GDPNOW_PAGE, fetchGdpNow } from "@/sources/gdpnow";
+import { FRED_KEY, FRED_SERIES, fetchFredFirstReleases } from "@/sources/apis";
+import { MPT_PAGE, NYFED_PAGE, fetchGdpNowHistory, fetchMpt, fetchNyFed, gdpNowErrorsByDays } from "@/sources/fedfiles";
 import type { Snapshot } from "@/venues/types";
 
 // The data and forecasts desk. It reads public forecasts (logging each one
@@ -24,6 +26,10 @@ export const SOURCE_HEALTH: Record<SourceName, string> = {
   "clevelandfed.nowcast": "data.clevelandfed",
   "chicagofed.cflmi": "data.chicagofed",
   "atlantafed.gdpnow": "data.gdpnow",
+  "atlantafed.gdpnow.history": "data.gdpnow",
+  "nyfed.nowcast": "data.nyfed",
+  "atlantafed.mpt": "data.mpt",
+  "fred.releases": "data.fred",
 };
 
 export interface DataMarket {
@@ -144,6 +150,95 @@ async function readGdpNow(opts: GetOptions): Promise<string> {
   return `${g.quarter}: ${g.value}%${r.isNew ? " (new)" : ""}`;
 }
 
+async function readGdpNowHistory(opts: GetOptions): Promise<string> {
+  const h = await fetchGdpNowHistory(opts);
+  const today = etDay();
+  const byDays = gdpNowErrorsByDays(h, today, DATA_RULES.maxDaysBeforeRelease.gdp);
+  const quarters = h.quarters.filter((q) => q.release < today).length;
+  const r = await saveForecast({
+    source: "atlantafed.gdpnow.history",
+    subject: "us.gdp.saar:errors",
+    value: quarters,
+    unit: "past quarters",
+    detail: { byDays, latestQuarter: h.quarters[0]?.quarter ?? null, updates: h.updates.length },
+    url: GDPNOW_PAGE,
+    sourceTime: null,
+  });
+  return `${quarters} past quarter(s), ${h.updates.length} update(s)${r.isNew ? " (new)" : ""}`;
+}
+
+async function readNyFed(opts: GetOptions): Promise<string> {
+  const all = await fetchNyFed(opts);
+  const recent = all.slice(-2);
+  let fresh = 0;
+  for (const n of recent) {
+    const r = await saveForecast({
+      source: "nyfed.nowcast",
+      subject: `us.gdp.saar:${n.quarter}`,
+      value: n.value,
+      unit: "percent, annual rate",
+      detail: { asOf: n.day },
+      url: NYFED_PAGE,
+      sourceTime: new Date(`${n.day}T12:00:00Z`),
+    });
+    if (r.isNew) fresh += 1;
+  }
+  return recent.map((n) => `${n.quarter}: ${n.value}% as of ${n.day}`).join("; ") + (fresh ? ` (${fresh} new)` : "");
+}
+
+/**
+ * Logged only. The tracker gives the chances for average 3-month SOFR over
+ * windows that each span more than one FOMC meeting, so it cannot be read as
+ * the target rate after a single meeting, which is what the rate markets ask.
+ */
+async function readMpt(opts: GetOptions): Promise<string> {
+  const windows = await fetchMpt(opts);
+  let fresh = 0;
+  for (const w of windows) {
+    const mean = w.stats["Rate: mean"];
+    const r = await saveForecast({
+      source: "atlantafed.mpt",
+      subject: `sofr.3m:${w.windowStart}`,
+      value: typeof mean === "number" ? Math.round(mean) / 100 : null,
+      unit: "percent (average 3-month SOFR over the window)",
+      detail: { observed: w.date, targetRange: w.targetRange, probabilities: w.probabilities, stats: w.stats },
+      url: MPT_PAGE,
+      sourceTime: new Date(`${w.date}T21:00:00Z`),
+    });
+    if (r.isNew) fresh += 1;
+  }
+  return `${windows.length} window(s) as of ${windows[0]?.date ?? "no date"}${fresh ? ` (${fresh} new)` : ""}`;
+}
+
+/**
+ * The released figures, first releases only (FRED output_type 4), logged as
+ * actuals with the day FRED first carried each one. Inputs for scoring and
+ * for the payrolls desk; nothing here makes a call yet.
+ */
+async function readFred(opts: GetOptions): Promise<string> {
+  if (!process.env[FRED_KEY]?.trim()) throw new Error(`waiting for ${FRED_KEY} to be set in Vercel`);
+  let fresh = 0;
+  let read = 0;
+  for (const s of FRED_SERIES) {
+    const obs = await fetchFredFirstReleases(s.id, opts, process.env, 3);
+    read += 1;
+    for (const o of obs) {
+      if (o.value === null) continue;
+      const r = await saveActual({
+        source: "fred",
+        subject: `${s.id}:${o.date}`,
+        value: o.value,
+        unit: s.what,
+        detail: { firstReleasedOn: o.realtimeStart, release: "initial" },
+        url: `https://fred.stlouisfed.org/series/${s.id}`,
+        sourceTime: new Date(`${o.realtimeStart}T12:00:00Z`),
+      });
+      if (r.isNew) fresh += 1;
+    }
+  }
+  return `${read} series read, ${fresh} new figure(s)`;
+}
+
 export interface SourceState {
   triedAt?: number;
   okAt?: number;
@@ -166,6 +261,10 @@ export async function readSources(
     "clevelandfed.nowcast": () => readCleveland(opts, markets),
     "chicagofed.cflmi": () => readChicago(opts),
     "atlantafed.gdpnow": () => readGdpNow(opts),
+    "atlantafed.gdpnow.history": () => readGdpNowHistory(opts),
+    "nyfed.nowcast": () => readNyFed(opts),
+    "atlantafed.mpt": () => readMpt(opts),
+    "fred.releases": () => readFred(opts),
   };
   const out: SourceRead[] = [];
   for (const source of Object.keys(readers) as SourceName[]) {
@@ -212,7 +311,14 @@ function dayLabel(day: string): string {
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 
 /** Our probability for one market from the forecast as stored, or the reason there is none. */
-export function estimate(terms: MarketTerms, f: ForecastRow, daysToRelease: number): Estimate | { skip: string } {
+export interface EstimateAux {
+  /** GDP: GDPNow's own misses by days before the advance estimate, as logged. */
+  gdpHistory?: ForecastRow | null;
+  /** GDP: the NY Fed Staff Nowcast for the same quarter, as logged. */
+  nyfed?: ForecastRow | null;
+}
+
+export function estimate(terms: MarketTerms, f: ForecastRow, daysToRelease: number, aux: EstimateAux = {}): Estimate | { skip: string } {
   const spec = INDICATORS[terms.indicator];
   const when = `${days(daysToRelease)} before the figure is due on ${dayLabel(terms.releaseDay)}`;
   const base = { forecastId: f.id, forecastValue: f.value, forecastFirstSeenAt: f.firstSeenAt.toISOString() };
@@ -249,17 +355,26 @@ export function estimate(terms: MarketTerms, f: ForecastRow, daysToRelease: numb
     };
   }
 
-  const rmse = gdpNowRmse(daysToRelease);
-  if (rmse === null) return { skip: "outside the range of GDPNow's published track record" };
-  const p = probFromError(f.value, rmse, terms.range);
+  // GDP: GDPNow's own track record at the same distance before the advance estimate.
+  const byDays = aux.gdpHistory?.detail.byDays as Record<string, number[]> | undefined;
+  const errors = byDays?.[String(daysToRelease)];
+  if (!errors || errors.length < DATA_RULES.gdpMinQuarters) return { skip: "GDPNow's own track record at this distance is too short to use" };
+  const ny = aux.nyfed?.value ?? null;
+  if (ny !== null && Math.abs(ny - f.value) > DATA_RULES.gdpNowcastsMaxGap) {
+    return { skip: `GDPNow and the NY Fed Staff Nowcast differ by more than ${DATA_RULES.gdpNowcastsMaxGap} point` };
+  }
+  const r = probFromTrackRecord(f.value, errors, terms.range);
   return {
-    p,
-    method: "published error",
+    p: r.p,
+    method: "track record",
     why:
       `The Atlanta Fed's GDPNow estimate for growth in ${periodLabel(terms.period)} was ${f.value.toFixed(1)}% (annual rate) as of its ${String(f.detail.asOfText)} update, ${when}. ` +
-      `GDPNow's own published track record puts its typical miss at this distance at about ${rmse.toFixed(1)} points, ` +
-      `which makes a first official figure of ${terms.needs} about ${pct(p)} likely.`,
-    extra: { ...base, typicalMiss: round4(rmse) },
+      (ny !== null
+        ? `The New York Fed Staff Nowcast for the same quarter was ${ny.toFixed(2)}% (as of ${String(aux.nyfed!.detail.asOf)}), close enough to agree. `
+        : "There was no New York Fed Staff Nowcast for this quarter on file to cross-check. ") +
+      `Going by how far off GDPNow was at the same distance from each of the last ${r.n} advance estimates, the first official figure would be ${terms.needs} ` +
+      `in ${r.hits} of ${r.n} cases, which makes YES about ${pct(r.p)} likely.`,
+    extra: { ...base, hits: r.hits, pastQuarters: r.n, nyfedValue: ny, nyfedForecastId: aux.nyfed?.id ?? null, historyForecastId: aux.gdpHistory?.id ?? null },
   };
 }
 
@@ -281,6 +396,10 @@ const SOURCE_TITLE: Record<SourceName, { name: string; url: string }> = {
   "clevelandfed.nowcast": { name: "Cleveland Fed Inflation Nowcasting", url: CLEVELAND_PAGE },
   "chicagofed.cflmi": { name: "Chicago Fed Labor Market Indicators", url: CFLMI_PAGE },
   "atlantafed.gdpnow": { name: "Atlanta Fed GDPNow", url: GDPNOW_PAGE },
+  "atlantafed.gdpnow.history": { name: "Atlanta Fed GDPNow track record", url: GDPNOW_PAGE },
+  "nyfed.nowcast": { name: "New York Fed Staff Nowcast", url: NYFED_PAGE },
+  "atlantafed.mpt": { name: "Atlanta Fed Market Probability Tracker", url: MPT_PAGE },
+  "fred.releases": { name: "FRED, St. Louis Fed", url: "https://fred.stlouisfed.org/" },
 };
 
 export interface ScanOutcome {
@@ -341,7 +460,15 @@ export async function scanData(
       note("no forecast for this period yet");
       continue;
     }
-    const est = estimate(terms, f, d);
+    let aux: EstimateAux = {};
+    if (spec.family === "gdp") {
+      const hk = "atlantafed.gdpnow.history|us.gdp.saar:errors";
+      if (!forecasts.has(hk)) forecasts.set(hk, await latestForecast("atlantafed.gdpnow.history", "us.gdp.saar:errors", now));
+      const nk = `nyfed.nowcast|${terms.subject}`;
+      if (!forecasts.has(nk)) forecasts.set(nk, await latestForecast("nyfed.nowcast", terms.subject, now));
+      aux = { gdpHistory: forecasts.get(hk) ?? null, nyfed: forecasts.get(nk) ?? null };
+    }
+    const est = estimate(terms, f, d, aux);
     if ("skip" in est) {
       note(est.skip);
       continue;

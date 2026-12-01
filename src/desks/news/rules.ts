@@ -13,6 +13,18 @@ export const NEWS_FEEDS = [
   { key: "nyt.home", name: "The New York Times", url: "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml" },
   { key: "nyt.politics", name: "The New York Times, politics", url: "https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml" },
   { key: "politico", name: "Politico", url: "https://rss.politico.com/politics-news.xml" },
+  // Added 2026-12-01 for sources that refuse automated reads (AP, CNBC): Google News
+  // aggregates them, with the publisher's own time on each item.
+  { key: "google.top", name: "Google News, top stories", url: "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en" },
+  {
+    key: "google.economy",
+    name: "Google News, economy and Fed",
+    url: "https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+inflation+OR+%22jobs+report%22+OR+GDP+OR+tariffs&hl=en-US&gl=US&ceid=US:en",
+  },
+  // CNBC refuses the build container but answers from Vercel (probe, 2026-12-01).
+  { key: "cnbc.top", name: "CNBC", url: "https://www.cnbc.com/id/100003114/device/rss/rss.html" },
+  { key: "prnewswire", name: "PR Newswire press releases", url: "https://www.prnewswire.com/rss/news-releases-list.rss" },
+  { key: "bls.latest", name: "Bureau of Labor Statistics releases", url: "https://www.bls.gov/feed/bls_latest.rss" },
 ] as const;
 
 export const NEWS_RULES = {

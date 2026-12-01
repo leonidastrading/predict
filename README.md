@@ -48,7 +48,19 @@ had already been logged when the call was made.
   (`src/sources/clevelandfed.ts`). Used for CPI, core CPI and core PCE.
 - Chicago Fed Labor Market Indicators: its data index, data file and estimate
   table (`src/sources/chicagofed.ts`). Used for the unemployment rate.
-- Atlanta Fed GDPNow: its RSS feed (`src/sources/gdpnow.ts`). Used for GDP.
+- Atlanta Fed GDPNow: its RSS feed (`src/sources/gdpnow.ts`) for the current
+  estimate, and its workbook (`src/sources/fedfiles.ts`) for its own track
+  record: every past update and each quarter's advance estimate. GDP calls use
+  how far off GDPNow was at the same number of days before each past advance
+  estimate (only quarters already released count).
+- New York Fed Staff Nowcast: its download file (`src/sources/fedfiles.ts`),
+  the cross-check for GDP: no GDP call when it and GDPNow differ by more than 1
+  point.
+- Atlanta Fed Market Probability Tracker: its data file, logged only. It gives
+  the chances for average 3-month SOFR over windows that each span more than
+  one FOMC meeting, so it cannot be read as the rate after a single meeting,
+  which is what the Kalshi rate markets ask. CME FedWatch: not available (CME
+  blocks automated reads and has no free data feed).
 
 - National Weather Service API (`src/sources/nws.ts`): each station's grid
   forecast of the daily high and low, and the daily climate report with the
@@ -63,10 +75,21 @@ refuses unregistered callers from shared addresses.
 
 ## News and sentiment (checked against the live sources, 2026-12-01)
 
-- News: ten public RSS feeds (`src/desks/news/rules.ts`, `src/sources/rss.ts`):
+- News: public RSS feeds (`src/desks/news/rules.ts`, `src/sources/rss.ts`):
   Federal Reserve press releases, the White House, BBC, NPR, the Guardian, the
-  New York Times and Politico. Only the headline, a short summary, the link
+  New York Times, Politico, Google News (top stories, and an economy and Fed
+  search, which carries AP, CNBC and others that refuse direct reads), PR
+  Newswire and the Bureau of Labor Statistics. Only the headline, a short summary, the link
   and the times are kept. AP, CNBC and BLS refuse automated reads.
+- Alpaca's news API joins the feeds when `ALPACA_API_KEY_ID` and
+  `ALPACA_API_SECRET_KEY` are set in Vercel (`src/sources/apis.ts`).
+- Released figures: FRED first releases (CPI, core CPI, core PCE,
+  unemployment, payrolls, ADP, GDP, jobless claims) are logged as actuals when
+  `FRED_API_KEY` is set in Vercel.
+- Which sources answer from Vercel is checked once a day (`src/jobs/probe.ts`,
+  one log line per host, beside what the build container saw).
+- Sentiment also logs Bluesky post counts for bitcoin, ethereum and solana
+  (`api.bsky.app`, no key; counts only, no post text).
 - Sentiment: Stocktwits' public symbol stream for BTC, ETH and SOL
   (`src/sources/stocktwits.ts`). Only counts of messages tagged bullish or
   bearish are kept. It is logged only: no rule turns it into calls yet,

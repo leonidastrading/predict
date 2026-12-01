@@ -39,7 +39,7 @@ export const PROBE_TARGETS: ProbeTarget[] = [
   { name: "GlobeNewswire RSS", url: "https://www.globenewswire.com/RssFeed/subjectcode/24-Earnings/feedTitle/GlobeNewswire%20-%20Earnings", use: "press releases", container: "refused by the site (HTTP 403: Access Denied)" },
   { name: "Business Wire RSS", url: "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFpRWQ==", use: "press releases", container: "gone: the feed says it was deactivated by the administrator" },
   { name: "AP News", url: "https://apnews.com/hub/ap-top-news", use: "headlines", container: "refused by the site (HTTP 403: Cloudflare challenge)" },
-  { name: "CNBC RSS", url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", use: "headlines", container: "refused by the site (HTTP 403)" },
+  { name: "CNBC RSS", url: "https://www.cnbc.com/id/100003114/device/rss/rss.html", use: "headlines (in use)", container: "refused by the site (HTTP 403)" },
   { name: "BBC RSS", url: "https://feeds.bbci.co.uk/news/rss.xml", use: "headlines (in use)", container: "answers to curl; the container blocks the app's own requests to it" },
   { name: "Guardian RSS", url: "https://www.theguardian.com/us-news/rss", use: "headlines (in use)", container: "answers to curl; the container blocks the app's own requests to it" },
   { name: "Reddit public JSON", url: "https://www.reddit.com/r/economics/new.json?limit=1", use: "sentiment", container: "refused by the site (HTTP 403)" },
@@ -55,7 +55,8 @@ export function classify(status: number | null, contentType: string, bodyStart: 
   if (status === null) return "no answer";
   if (status === 410) return "gone";
   if (status === 429) return "rate-limited";
-  if (status === 401 || (status === 400 && /api_key/.test(b))) return "needs a key";
+  if ((status === 400 && /api_key/.test(b)) || (status === 401 && /authoriz|api key|credential|unauthori/.test(b))) return "needs a key";
+  if (status === 401) return "refused by the site";
   if (status === 403 || status === 451) return "refused by the site";
   if (status >= 200 && status < 400) {
     if (/request_not_processed|daily threshold/.test(b)) return "rate-limited";
@@ -92,6 +93,7 @@ async function probeOne(t: ProbeTarget): Promise<ProbeResult> {
   let status: number | null = null;
   let contentType = "";
   let detail = "";
+  let body = "";
   try {
     const res = await fetch(t.url, {
       method: "GET",
@@ -102,14 +104,14 @@ async function probeOne(t: ProbeTarget): Promise<ProbeResult> {
     });
     status = res.status;
     contentType = res.headers.get("content-type") ?? "";
-    const text = contentType.includes("spreadsheet") ? "" : (await res.text()).slice(0, 600);
-    detail = text.replace(/\s+/g, " ").slice(0, 160);
+    body = contentType.includes("spreadsheet") ? "" : (await res.text()).slice(0, 2000);
+    detail = body.replace(/\s+/g, " ").slice(0, 160);
   } catch (e) {
     detail = e instanceof Error ? e.message : String(e);
   } finally {
     clearTimeout(timer);
   }
-  const verdict = classify(status, contentType, detail);
+  const verdict = classify(status, contentType, body || detail);
   return { name: t.name, verdict, status, contentType: contentType.split(";")[0] ?? "", detail, container: t.container, side: sideOf(verdict, t.container) };
 }
 
