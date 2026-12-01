@@ -79,7 +79,7 @@ export async function optionsJob(ctx: JobContext): Promise<JobResult> {
   let logged = 0;
   const skipped: Record<string, number> = {};
   const skip = (why: string) => (skipped[why] = (skipped[why] ?? 0) + 1);
-  const gaps: { id: string; implied: number; mid: number }[] = [];
+  const gaps: { id: string; implied: number; mid: number; priceAgeMin: number | null; forward: number }[] = [];
   for (const r of rows) {
     const coin = OPTIONS_RULES.series[r.market_id.split("-")[0]!]!;
     const book = books[coin];
@@ -120,7 +120,15 @@ export async function optionsJob(ctx: JobContext): Promise<JobResult> {
       sourceTime: null,
     });
     logged += 1;
-    if (mid !== null) gaps.push({ id: r.market_id, implied: Math.round(imp.p * 1000) / 1000, mid: Math.round(mid * 1000) / 1000 });
+    if (mid !== null) {
+      gaps.push({
+        id: r.market_id,
+        implied: Math.round(imp.p * 1000) / 1000,
+        mid: Math.round(mid * 1000) / 1000,
+        priceAgeMin: r.read_at ? Math.round((now - new Date(r.read_at).getTime()) / 60_000) : null,
+        forward: Math.round(imp.forward),
+      });
+    }
   }
   // Alpaca options: first find out which underlyings its chain covers (index or ETF), so the stock-index odds can be built on what is there.
   const alpaca: Record<string, number | string> = {};
