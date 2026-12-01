@@ -1,0 +1,229 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import type { z } from "zod";
+import { q } from "@/lib/db";
+import { errorText, logFallback } from "@/lib/health";
+import { getSettings } from "@/lib/settings";
+import { etDay } from "@/lib/time";
+
+// All AI calls go through here. Each call is checked against the daily spend
+// cap first and logged with its cost afterwards (ai_usage, append-only).
+// Work that meets the cap is not dropped: the caller keeps it queued and it
+// runs after the reset at midnight Eastern Time.
+//
+// The key is read from ANTHROPIC_API_KEY by the SDK. It is never logged.
+
+export type Effort = "low" | "medium" | "high";
+
+/** US dollars per million tokens. Checked against Anthropic's price list on the date below. */
+export const AI_PRICES = {
+  asOf: "2026-11-03",
+  perMTok: {
+    "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+    "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+    "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  } as Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>,
+  /** Used for a model missing from the table, so the cap errs on the safe side. */
+  unknownModel: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+};
+
+export interface AiUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export function priceFor(model: string) {
+  return AI_PRICES.perMTok[model] ?? AI_PRICES.unknownModel;
+}
+
+export function costUsd(model: string, u: AiUsage): number {
+  const p = priceFor(model);
+  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite) / 1e6;
+}
+
+/** The most a call could cost: every input character a token third, and all of max_tokens used. */
+export function worstCaseCost(model: string, promptChars: number, maxTokens: number): number {
+  const p = priceFor(model);
+  return (Math.ceil(promptChars / 3) * p.input + maxTokens * p.output) / 1e6;
+}
+
+export interface StructuredRequest<T> {
+  model: string;
+  system: string;
+  user: string;
+  schema: z.ZodType<T>;
+  maxTokens: number;
+  effort: Effort;
+  timeoutMs: number;
+  /** Ask the API to re-run on its default substitute model if the first declines. */
+  useFallbacks: boolean;
+}
+
+export interface StructuredResponse<T> {
+  parsed: T | null;
+  modelServed: string;
+  stopReason: string | null;
+  usage: AiUsage;
+}
+
+/** The part that talks to the model. Swapped for a fake in tests. */
+export interface AiBackend {
+  structured<T>(req: StructuredRequest<T>): Promise<StructuredResponse<T>>;
+}
+
+let sdk: Anthropic | null = null;
+
+const anthropicBackend: AiBackend = {
+  async structured<T>(req: StructuredRequest<T>): Promise<StructuredResponse<T>> {
+    if (!sdk) sdk = new Anthropic({ maxRetries: 1 });
+    const usageOf = (u: {
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_input_tokens?: number | null;
+      cache_creation_input_tokens?: number | null;
+    }): AiUsage => ({
+      input: u.input_tokens,
+      output: u.output_tokens,
+      cacheRead: u.cache_read_input_tokens ?? 0,
+      cacheWrite: u.cache_creation_input_tokens ?? 0,
+    });
+    if (req.useFallbacks) {
+      const r = await sdk.beta.messages.parse(
+        {
+          model: req.model,
+          max_tokens: req.maxTokens,
+          betas: ["server-side-fallback-2026-07-01"],
+          fallbacks: "default",
+          system: req.system,
+          messages: [{ role: "user", content: req.user }],
+          output_config: { effort: req.effort, format: betaZodOutputFormat(req.schema) },
+        },
+        { timeout: req.timeoutMs },
+      );
+      return { parsed: (r.parsed_output as T | null) ?? null, modelServed: r.model, stopReason: r.stop_reason, usage: usageOf(r.usage) };
+    }
+    const r = await sdk.messages.parse(
+      {
+        model: req.model,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages: [{ role: "user", content: req.user }],
+        output_config: { effort: req.effort, format: zodOutputFormat(req.schema) },
+      },
+      { timeout: req.timeoutMs },
+    );
+    return { parsed: (r.parsed_output as T | null) ?? null, modelServed: r.model, stopReason: r.stop_reason, usage: usageOf(r.usage) };
+  },
+};
+
+let backend: AiBackend = anthropicBackend;
+let keyCheck: () => boolean = () => !!process.env.ANTHROPIC_API_KEY;
+
+/** Tests only: replace the model backend (and pretend a key is present). */
+export function setAiBackendForTests(fake: AiBackend | null, hasKey = true): void {
+  backend = fake ?? anthropicBackend;
+  keyCheck = fake ? () => hasKey : () => !!process.env.ANTHROPIC_API_KEY;
+}
+
+export function aiKeyPresent(): boolean {
+  return keyCheck();
+}
+
+export async function spentOn(day: string = etDay()): Promise<number> {
+  const [r] = await q<{ s: string | null }>("SELECT sum(cost_usd)::text AS s FROM ai_usage WHERE et_day = $1", [day]);
+  return Number(r?.s ?? 0);
+}
+
+export type AiFailure =
+  | "no key"
+  | "cap reached"
+  | "refused"
+  | "no usable answer"
+  | "key rejected"
+  | "rate limited"
+  | "error";
+
+export type AiResult<T> =
+  | { ok: true; value: T; model: string; costUsd: number }
+  | { ok: false; kind: AiFailure; message: string; costUsd: number };
+
+// Reservations for calls in flight in this process, so calls made side by side
+// cannot together overshoot the cap.
+let reservedUsd = 0;
+
+export interface AiCall<T> extends Omit<StructuredRequest<T>, "useFallbacks"> {
+  /** What this call is for, for the spend log (for example "gap.triage"). */
+  purpose: string;
+  useFallbacks?: boolean;
+}
+
+/**
+ * One structured AI call: cap check, call, cost log. Never throws for the
+ * expected failures; the caller decides whether the work waits or is retried.
+ */
+export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
+  if (!aiKeyPresent()) {
+    return { ok: false, kind: "no key", message: "ANTHROPIC_API_KEY is not set in Vercel", costUsd: 0 };
+  }
+  const day = etDay();
+  const cap = (await getSettings()).ai.dailyCapUsd;
+  const reserve = worstCaseCost(call.model, call.system.length + call.user.length, call.maxTokens);
+  const spent = await spentOn(day);
+  if (spent + reservedUsd + reserve > cap + 1e-9) {
+    return {
+      ok: false,
+      kind: "cap reached",
+      message: `daily AI spend cap of $${cap.toFixed(2)} reached ($${spent.toFixed(2)} spent today); waiting for the reset at midnight ET`,
+      costUsd: 0,
+    };
+  }
+  reservedUsd += reserve;
+  const log = async (served: string | null, u: AiUsage, cost: number, outcome: string, detail: string | null) => {
+    await q(
+      `INSERT INTO ai_usage (et_day, purpose, model_requested, model_served, input_tokens, output_tokens,
+         cache_read_tokens, cache_write_tokens, cost_usd, outcome, detail)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [day, call.purpose, call.model, served, u.input, u.output, u.cacheRead, u.cacheWrite, cost, outcome, detail],
+    );
+  };
+  const zero: AiUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  try {
+    const r = await backend.structured<T>({ ...call, useFallbacks: call.useFallbacks ?? false });
+    // If a substitute model answered, price at the dearer of the two (safe side for the cap).
+    const cost = Math.max(costUsd(call.model, r.usage), costUsd(r.modelServed, r.usage));
+    if (!(r.modelServed in AI_PRICES.perMTok)) {
+      await logFallback("ai", `No price on file for model "${r.modelServed}"; costed at the highest rate so the cap stays safe`);
+    }
+    if (r.stopReason === "refusal") {
+      await log(r.modelServed, r.usage, cost, "refused", null);
+      return { ok: false, kind: "refused", message: "the model declined to answer", costUsd: cost };
+    }
+    if (r.parsed === null || r.stopReason === "max_tokens") {
+      const why = r.stopReason === "max_tokens" ? "the answer was cut off at the length limit" : "the answer did not fit the expected form";
+      await log(r.modelServed, r.usage, cost, "no usable answer", why);
+      return { ok: false, kind: "no usable answer", message: why, costUsd: cost };
+    }
+    await log(r.modelServed, r.usage, cost, "ok", null);
+    return { ok: true, value: r.parsed, model: r.modelServed, costUsd: cost };
+  } catch (e) {
+    let kind: AiFailure = "error";
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) kind = "key rejected";
+    else if (e instanceof Anthropic.RateLimitError) kind = "rate limited";
+    const message =
+      kind === "key rejected"
+        ? "Anthropic rejected the API key"
+        : e instanceof Anthropic.APIError
+          ? `Anthropic API error ${e.status ?? ""}: ${errorText(e)}`.trim()
+          : errorText(e);
+    await log(null, zero, 0, kind, message.slice(0, 500));
+    return { ok: false, kind, message, costUsd: 0 };
+  } finally {
+    reservedUsd -= reserve;
+  }
+}

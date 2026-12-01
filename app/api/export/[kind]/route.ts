@@ -1,13 +1,31 @@
 import { type NextRequest } from "next/server";
 import { q } from "@/lib/db";
 import { csvResponse, toCsv } from "@/lib/csv";
+import { buildLedger } from "@/lib/ledger";
+import { loadNotes } from "@/lib/calls";
 import { etDay, fmtET } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // CSV exports. Basic auth is enforced by proxy.ts for every path here.
-// Calls, the ledger and the paper book are added with those tables in step 2.
+// Calls, the ledger and the paper book all come from the one ledger, so an
+// export can never disagree with a page.
+
+// Fixed column lists, so an empty export still carries its full header.
+const CALL_COLS = [
+  "call_id", "made_at", "made_at_et", "desk", "venue", "market_id", "title", "category", "tradable_in_mi", "side",
+  "our_prob_yes", "market_yes_bid", "market_yes_ask", "market_yes_mid", "market_last", "snapshot_id", "snapshot_read_at",
+  "edge_after_fees", "fill_possible", "fill_limited_by", "fill_contracts", "fill_avg_price", "fill_cost", "fill_fee",
+  "fill_parts", "depth_yes_bids", "depth_yes_asks", "fee_terms", "limit_price", "reasons", "sources", "ai_model",
+  "prompt_version", "rules_version", "exit_rule", "repeat_of", "idea", "trial", "notes",
+];
+const LEDGER_COLS = [
+  "call_id", "made_at", "made_at_et", "desk", "venue", "market_id", "title", "side", "our_prob_yes", "market_prob_yes",
+  "repeat_of", "repeats", "outcome", "settlement_value_yes", "resolved_at", "result_first_seen_at", "scored",
+  "not_scored_because", "brier_ours", "brier_market", "log_loss_ours", "log_loss_market", "beat_market",
+  "reference_fill_pnl", "edge_after_fees", "trial", "rules_version",
+];
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
   const { kind } = await ctx.params;
@@ -69,6 +87,97 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     return csvResponse(
       `resolutions-${day}.csv`,
       toCsv(["venue", "market_id", "outcome", "settlement_value", "resolved_at", "source", "venue_status", "seen_at"], rows),
+    );
+  }
+
+  if (kind === "calls" || kind === "ledger" || kind === "book") {
+    const l = await buildLedger();
+
+    if (kind === "calls") {
+      // The call exactly as logged, plus any notes (kept apart from the call).
+      const notes = await loadNotes();
+      const notesBy = new Map<number, string[]>();
+      for (const n of notes) {
+        const list = notesBy.get(n.callId) ?? [];
+        list.push(`${n.kind} ${n.at.toISOString()} ${n.author}: ${n.body}`);
+        notesBy.set(n.callId, list);
+      }
+      const rows = l.calls.map((c) => ({
+        call_id: c.id, made_at: c.madeAt, made_at_et: fmtET(c.madeAt), desk: c.desk, venue: c.venue, market_id: c.marketId,
+        title: c.title, category: c.category, tradable_in_mi: c.tradableInMi, side: c.side, our_prob_yes: c.ourProbYes,
+        market_yes_bid: c.yesBid, market_yes_ask: c.yesAsk, market_yes_mid: c.yesMid, market_last: c.lastPrice,
+        snapshot_id: c.snapshotId, snapshot_read_at: c.snapshotReadAt, edge_after_fees: c.edgeAfterFees,
+        fill_possible: c.fillPossible, fill_limited_by: c.fillLimitedBy, fill_contracts: c.fillContracts,
+        fill_avg_price: c.fillAvgPrice, fill_cost: c.fillCost, fill_fee: c.fillFee, fill_parts: c.fillParts,
+        depth_yes_bids: c.yesBids, depth_yes_asks: c.yesAsks, fee_terms: c.feeTerms, limit_price: c.limitPrice,
+        reasons: c.reasons, sources: c.sources, ai_model: c.aiModel, prompt_version: c.promptVersion,
+        rules_version: c.rulesVersion, exit_rule: c.exitRule, repeat_of: c.repeatOf, idea: c.groupId, trial: c.trial,
+        notes: (notesBy.get(c.id) ?? []).join(" || "),
+      }));
+      return csvResponse(`calls-${day}.csv`, toCsv(CALL_COLS, rows));
+    }
+
+    if (kind === "ledger") {
+      // One row per call with its result and score: ours against the market's.
+      const rows = l.calls.map((c) => ({
+        call_id: c.id, made_at: c.madeAt, made_at_et: fmtET(c.madeAt), desk: c.desk, venue: c.venue, market_id: c.marketId,
+        title: c.title, side: c.side, our_prob_yes: c.ourProbYes, market_prob_yes: c.yesMid, repeat_of: c.repeatOf,
+        repeats: c.repeats, outcome: c.resolution?.outcome ?? "", settlement_value_yes: c.resolution?.settlementValue ?? "",
+        resolved_at: c.resolution?.resolvedAt ?? "", result_first_seen_at: c.resolution?.seenAt ?? "",
+        scored: c.score.scored, not_scored_because: c.score.reason, brier_ours: c.score.brierOurs,
+        brier_market: c.score.brierMarket, log_loss_ours: c.score.logLossOurs, log_loss_market: c.score.logLossMarket,
+        beat_market: c.score.beatMarket ?? "", reference_fill_pnl: c.referencePnl ?? "", edge_after_fees: c.edgeAfterFees,
+        trial: c.trial, rules_version: c.rulesVersion,
+      }));
+      return csvResponse(`ledger-${day}.csv`, toCsv(LEDGER_COLS, rows));
+    }
+
+    // The paper book under the current settings: one row per leg of each position, then ideas not taken.
+    const rows: Record<string, unknown>[] = [];
+    for (const p of l.positions) {
+      for (const leg of p.legs) {
+        rows.push({
+          position: p.key, desk: p.desk, opened_at: p.openedAt, opened_at_et: fmtET(p.openedAt), status: p.status,
+          call_id: leg.callId, venue: leg.venue, market_id: leg.marketId, title: leg.title, side: leg.side,
+          contracts: leg.contracts, avg_price: leg.avgPrice, cost: leg.cost, fee: leg.fee, outcome: leg.outcome ?? "",
+          leg_payout: leg.payout ?? "", position_cost: p.cost, position_fees: p.fees, position_payout: p.payout ?? "",
+          position_pnl: p.pnl ?? "", closed_at: p.closedAt ?? "", not_taken_because: "",
+          book_position_dollars: l.book.positionDollars, book_max_new_per_day: l.book.maxNewPerDay,
+        });
+      }
+    }
+    for (const s of l.skipped) {
+      rows.push({
+        position: s.key, desk: s.desk, opened_at: s.at, opened_at_et: fmtET(s.at), status: "not taken",
+        call_id: s.callIds.join(" "), not_taken_because: s.reason,
+        book_position_dollars: l.book.positionDollars, book_max_new_per_day: l.book.maxNewPerDay,
+      });
+    }
+    const cols = [
+      "position", "desk", "opened_at", "opened_at_et", "status", "call_id", "venue", "market_id", "title", "side",
+      "contracts", "avg_price", "cost", "fee", "outcome", "leg_payout", "position_cost", "position_fees",
+      "position_payout", "position_pnl", "closed_at", "not_taken_because", "book_position_dollars", "book_max_new_per_day",
+    ];
+    return csvResponse(`book-${day}.csv`, toCsv(cols, rows));
+  }
+
+  if (kind === "pairs") {
+    const rows = await q(
+      `SELECT id AS decision_id, decided_at, kalshi_market_id, polyus_market_id, stage, verdict, polarity, same_outcome,
+         same_outcome_why, same_rules, same_rules_why, same_deadline, same_deadline_why, residual_risk, summary,
+         candidate_score, ai_model, prompt_version, rules_version
+       FROM pair_decisions ORDER BY id`,
+    );
+    return csvResponse(
+      `pairs-${day}.csv`,
+      toCsv(
+        [
+          "decision_id", "decided_at", "kalshi_market_id", "polyus_market_id", "stage", "verdict", "polarity",
+          "same_outcome", "same_outcome_why", "same_rules", "same_rules_why", "same_deadline", "same_deadline_why",
+          "residual_risk", "summary", "candidate_score", "ai_model", "prompt_version", "rules_version",
+        ],
+        rows,
+      ),
     );
   }
 

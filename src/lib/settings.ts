@@ -38,11 +38,26 @@ export interface AiSettings {
   finalModel: string;
 }
 
+/** The paper book. These are settings, not rules: changing them re-runs the book. */
+export interface BookSettings {
+  /** Dollars put into each new position, fees included. */
+  positionDollars: number;
+  /** Most new positions opened in one day (Eastern Time). */
+  maxNewPerDay: number;
+  /** Desks the book takes calls from. Empty means every desk. */
+  desks: string[];
+  /** Categories the book takes. Empty means every category. */
+  categories: string[];
+  /** Take markets that are not tradable in Michigan (sports study). Off by default. */
+  includeNotTradableInMi: boolean;
+}
+
 export interface SettingsShape {
   mi_policy: MiPolicy;
   watch: WatchSettings;
   catalogue: CatalogueSettings;
   ai: AiSettings;
+  book: BookSettings;
 }
 
 export const DEFAULT_SETTINGS: SettingsShape = {
@@ -56,6 +71,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   watch: { maxWatched: 300, minVolume24h: 50, maxDaysToClose: 120, minHoursToClose: 6, includeSports: false },
   catalogue: { includeSports: false },
   ai: { dailyCapUsd: 5, triageModel: "claude-haiku-5-5", finalModel: "claude-opus-5-5" },
+  book: { positionDollars: 100, maxNewPerDay: 10, desks: [], categories: [], includeNotTradableInMi: false },
 };
 
 export async function getSettings(): Promise<SettingsShape> {

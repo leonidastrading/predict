@@ -3,11 +3,13 @@ import { checkCronAuth } from "@/lib/auth";
 import { errorText } from "@/lib/health";
 import { runBooks, runWatchlist } from "@/jobs/books";
 import { runKalshiCatalogue, runPolyCatalogue } from "@/jobs/catalogue";
+import { runGapScan, runPairs } from "@/jobs/gap";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// A ceiling, not a target: data jobs budget 40 seconds, the AI job 150.
+export const maxDuration = 300;
 
 const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   "kalshi-catalogue": runKalshiCatalogue,
@@ -15,6 +17,8 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   books: runBooks,
   watchlist: runWatchlist,
   resolutions: runResolutions,
+  pairs: runPairs,
+  "gap-scan": runGapScan,
 };
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string }> }) {

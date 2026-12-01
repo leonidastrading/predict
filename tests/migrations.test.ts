@@ -9,6 +9,8 @@ import { sha256 } from "@/lib/hash";
 const SHIPPED: Record<number, string> = {
   1: "b79a981d0affa9a5e82406fd739cc7d4b256f314ff0c156b73e39c8acea8d00f",
   2: "59ab285ff28cbae755cf4669ea04b7fc7fbf61c2e17941ec3048644b6b8349be",
+  3: "a00aacbe9c04dd61d8ff0d53a288fb1574caea6587ec5658964a1fd39a92cbf6",
+  4: "9322af0b8275cbc5daa2ee9dc5ac2237eb04bcac74ee6faa5dd7ad349a076060",
 };
 
 describe("migrations", () => {

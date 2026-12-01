@@ -1,10 +1,33 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
-    { "path": "/api/cron/books", "schedule": "*/5 * * * *" },
-    { "path": "/api/cron/kalshi-catalogue", "schedule": "1-59/5 * * * *" },
-    { "path": "/api/cron/polyus-catalogue", "schedule": "2-59/10 * * * *" },
-    { "path": "/api/cron/resolutions", "schedule": "7,37 * * * *" },
-    { "path": "/api/cron/watchlist", "schedule": "23 * * * *" }
+    {
+      "path": "/api/cron/books",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/kalshi-catalogue",
+      "schedule": "1-59/5 * * * *"
+    },
+    {
+      "path": "/api/cron/polyus-catalogue",
+      "schedule": "2-59/10 * * * *"
+    },
+    {
+      "path": "/api/cron/resolutions",
+      "schedule": "7,37 * * * *"
+    },
+    {
+      "path": "/api/cron/watchlist",
+      "schedule": "23 * * * *"
+    },
+    {
+      "path": "/api/cron/gap-scan",
+      "schedule": "3-59/5 * * * *"
+    },
+    {
+      "path": "/api/cron/pairs",
+      "schedule": "4-59/10 * * * *"
+    }
   ]
 }

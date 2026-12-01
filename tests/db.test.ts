@@ -5,7 +5,12 @@ process.env.DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://predict:predict@localhost:5432/predict_test";
 
 const { closePool, ensureMigrated, getPool, q, resetForTests } = await import("@/lib/db");
-const { saveCatalogue, saveResolution, saveSnapshots } = await import("@/lib/store");
+const { saveCallSnapshot, saveCatalogue, saveResolution, saveSnapshots } = await import("@/lib/store");
+const { addCallNote, loadCall, loadNotes, recordIdea } = await import("@/lib/calls");
+const { buildLedger } = await import("@/lib/ledger");
+const { kalshiFeeTerms, polyusFeeTerms } = await import("@/rules/fees");
+const { paperBuy } = await import("@/rules/fill");
+const { rulesVersion } = await import("@/rules/version");
 const { DEFAULT_SETTINGS, getSettings, setSetting } = await import("@/lib/settings");
 const { healthView, logFallback } = await import("@/lib/health");
 const { runJob } = await import("@/jobs/runner");
@@ -20,7 +25,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await getPool().query(
-    "TRUNCATE snapshot_passes, settings, settings_log, source_health, source_events, job_state, job_runs, markets, market_versions, price_snapshots, resolutions, series_versions RESTART IDENTITY CASCADE",
+    "TRUNCATE call_notes, calls, rule_versions, snapshot_passes, settings, settings_log, source_health, source_events, job_state, job_runs, markets, market_versions, price_snapshots, resolutions, series_versions RESTART IDENTITY CASCADE",
   ); // TRUNCATE is not a row operation, so the append-only triggers allow it (test cleanup only).
 });
 afterAll(async () => {
@@ -30,10 +35,35 @@ afterAll(async () => {
 const policy = DEFAULT_SETTINGS.mi_policy;
 const rec = () => parsePolyCatalogue(pMarkets.markets[0]!);
 
+// ---- helpers for calls ----
+const P_TERMS = polyusFeeTerms(0.11);
+const K_TERMS = kalshiFeeTerms({ feeType: "quadratic", multiplier: 1 });
+const bookSnap = (venue: "kalshi" | "polyus", marketId: string, readAt: Date) => ({
+  venue, marketId, readAt, source: "book" as const, yesBid: 0.38, yesAsk: 0.4, noBid: 0.6, noAsk: 0.62, lastPrice: 0.39,
+  yesBidSize: 200, yesAskSize: 100, yesBids: [[0.38, 200]] as [number, number][], yesAsks: [[0.4, 100], [0.46, 100]] as [number, number][],
+  volume: 1000, volume24h: 100, openInterest: 50, status: "open",
+});
+/** A catalogued market with a logged order book, and one call on it. */
+async function makeCall(over: { marketId?: string; madeAt?: Date; desk?: string; side?: "yes" | "no"; readAt?: Date } = {}) {
+  const marketId = over.marketId ?? "call-mkt";
+  const madeAt = over.madeAt ?? new Date("2026-12-01T15:00:00Z");
+  const readAt = over.readAt ?? new Date(madeAt.getTime() - 2000);
+  await saveCatalogue([{ ...rec(), marketId }], policy);
+  const snapshotId = await saveCallSnapshot(bookSnap("polyus", marketId, readAt));
+  const side = over.side ?? "yes";
+  const fill = paperBuy(side, { yesBids: [[0.38, 200]], yesAsks: [[0.4, 100], [0.46, 100]] }, P_TERMS, { maxDollars: 100 });
+  const res = await recordIdea(
+    [{ desk: over.desk ?? "gap", venue: "polyus", marketId, side, ourProbYes: 0.45, snapshotId, feeTerms: P_TERMS, limitPrice: null, fill, edgeAfterFees: 0.03, reasons: "test call", sources: [], aiModel: null, promptVersion: null }],
+    { madeAt },
+  );
+  return { ...res, snapshotId, marketId, fill };
+}
+
 describe("append-only record", () => {
-  for (const table of ["market_versions", "price_snapshots", "resolutions", "source_events", "job_runs", "settings_log", "series_versions", "snapshot_passes"]) {
+  for (const table of ["market_versions", "price_snapshots", "resolutions", "source_events", "job_runs", "settings_log", "series_versions", "snapshot_passes", "calls", "call_notes", "rule_versions"]) {
     it(`${table} rejects UPDATE and DELETE`, async () => {
-      await expect(getPool().query(`UPDATE ${table} SET id = id`)).resolves.toBeDefined(); // no rows yet: no trigger fires
+      const col = table === "rule_versions" ? "version" : "id";
+      await expect(getPool().query(`UPDATE ${table} SET ${col} = ${col}`)).resolves.toBeDefined(); // no rows yet: no trigger fires
       // Put one row in, then try to change it.
       if (table === "market_versions") await saveCatalogue([rec()], policy);
       if (table === "price_snapshots")
@@ -45,7 +75,9 @@ describe("append-only record", () => {
       if (table === "settings_log") await setSetting("watch", DEFAULT_SETTINGS.watch);
       if (table === "snapshot_passes") await (await import("@/lib/store")).recordPass("kalshi", "list", new Date().toISOString(), 10, 2);
       if (table === "series_versions") await getPool().query("INSERT INTO series_versions (venue, series_id, raw, content_hash) VALUES ('kalshi','S','{}','h')");
-      await expect(getPool().query(`UPDATE ${table} SET id = id`)).rejects.toThrow(/append-only/);
+      if (table === "calls" || table === "rule_versions") await makeCall();
+      if (table === "call_notes") await addCallNote((await makeCall()).ids[0]!, "note", "checked the rules text", "owner");
+      await expect(getPool().query(`UPDATE ${table} SET ${col} = ${col}`)).rejects.toThrow(/append-only/);
       await expect(getPool().query(`DELETE FROM ${table}`)).rejects.toThrow(/append-only/);
     });
   }
@@ -272,13 +304,137 @@ describe("settings and watch list", () => {
   });
 });
 
+describe("calls", () => {
+  it("records the market's price at that moment, the depth shown, the fill and the rules version", async () => {
+    const made = await makeCall();
+    const c = (await loadCall(made.ids[0]!))!;
+    expect(c).toMatchObject({ desk: "gap", venue: "polyus", side: "yes", ourProbYes: 0.45, yesBid: 0.38, yesAsk: 0.4, yesMid: 0.39, lastPrice: 0.39, fillPossible: true, exitRule: "hold to resolution", repeatOf: null });
+    expect(c.snapshotReadAt.toISOString()).toBe("2026-12-01T14:59:58.000Z");
+    expect(c.yesAsks).toEqual([[0.4, 100], [0.46, 100]]);
+    expect(c.fillContracts).toBe(made.fill.contracts);
+    expect(c.fillFee).toBeCloseTo(made.fill.fee, 6);
+    expect(c.feeTerms).toMatchObject({ venue: "polyus", theta: 0.11 });
+    expect(c.rulesVersion).toBe(rulesVersion());
+    expect(c.category).toBe("finance");
+    expect(await q("SELECT 1 FROM rule_versions")).toHaveLength(1);
+    await makeCall({ marketId: "another" });
+    expect(await q("SELECT 1 FROM rule_versions")).toHaveLength(1); // one row per version, not per call
+  });
+
+  it("refuses hindsight: a price or a source from after the call", async () => {
+    const madeAt = new Date("2026-12-01T15:00:00Z");
+    await saveCatalogue([{ ...rec(), marketId: "hs" }], policy);
+    const later = await saveCallSnapshot(bookSnap("polyus", "hs", new Date("2026-12-01T15:00:01Z")));
+    const before = await saveCallSnapshot(bookSnap("polyus", "hs", new Date("2026-12-01T14:59:00Z")));
+    const fill = paperBuy("yes", { yesBids: [[0.38, 200]], yesAsks: [[0.4, 100], [0.46, 100]] }, P_TERMS, { maxContracts: 10 });
+    const leg = { desk: "gap", venue: "polyus" as const, marketId: "hs", side: "yes" as const, ourProbYes: 0.5, feeTerms: P_TERMS, limitPrice: null, fill, edgeAfterFees: 0.05, reasons: "r", sources: [], aiModel: null, promptVersion: null };
+    await expect(recordIdea([{ ...leg, snapshotId: later }], { madeAt })).rejects.toThrow(/no hindsight/);
+    await expect(
+      recordIdea([{ ...leg, snapshotId: before, sources: [{ title: "Late headline", url: null, firstSeenAt: "2026-12-01T15:00:30Z" }] }], { madeAt }),
+    ).rejects.toThrow(/no hindsight/);
+    // The database itself refuses too, whatever the code does.
+    await makeCall({ marketId: "db-guard" });
+    await expect(
+      getPool().query(
+        `INSERT INTO calls (made_at, desk, venue, market_id, market_version_id, category, tradable_in_mi, side, our_prob_yes,
+           snapshot_id, snapshot_read_at, yes_bids, yes_asks, fee_terms, fill_possible, reasons, rules_version)
+         SELECT made_at, desk, venue, market_id, market_version_id, category, tradable_in_mi, side, our_prob_yes,
+           snapshot_id, made_at + interval '1 second', yes_bids, yes_asks, fee_terms, fill_possible, reasons, rules_version
+         FROM calls LIMIT 1`,
+      ),
+    ).rejects.toThrow(/calls_no_hindsight/);
+    expect(await q("SELECT 1 FROM calls WHERE market_id = 'hs'")).toHaveLength(0);
+  });
+
+  it("refuses a fill that the snapshot's depth cannot support", async () => {
+    const madeAt = new Date("2026-12-01T15:00:00Z");
+    await saveCatalogue([{ ...rec(), marketId: "depth" }], policy);
+    const snapshotId = await saveCallSnapshot(bookSnap("polyus", "depth", new Date("2026-12-01T14:59:00Z")));
+    const good = paperBuy("yes", { yesBids: [[0.38, 200]], yesAsks: [[0.4, 100], [0.46, 100]] }, P_TERMS, { maxContracts: 10 });
+    const leg = { desk: "gap", venue: "polyus" as const, marketId: "depth", side: "yes" as const, ourProbYes: 0.5, snapshotId, feeTerms: P_TERMS, limitPrice: null, edgeAfterFees: 0.05, reasons: "r", sources: [], aiModel: null, promptVersion: null };
+    const tooMany = { ...good, contracts: 500, parts: [{ price: 0.4, qty: 500 }] };
+    await expect(recordIdea([{ ...leg, fill: tooMany }], { madeAt })).rejects.toThrow(/only 100 were shown/);
+    const wrongPrice = { ...good, parts: [{ price: 0.3, qty: 10 }] };
+    await expect(recordIdea([{ ...leg, fill: wrongPrice }], { madeAt })).rejects.toThrow(/not in the snapshot/);
+    // A list snapshot has no depth, so it cannot carry a call.
+    await saveSnapshots([{ ...bookSnap("polyus", "depth", new Date("2026-12-01T14:58:00Z")), source: "list", yesBids: null, yesAsks: null }]);
+    const [list] = await q<{ id: string }>("SELECT id FROM price_snapshots WHERE source = 'list' AND market_id = 'depth'");
+    await expect(recordIdea([{ ...leg, snapshotId: Number(list!.id), fill: good }], { madeAt })).rejects.toThrow(/order-book snapshot/);
+  });
+
+  it("marks a repeat inside the window and starts fresh after it", async () => {
+    const t0 = new Date("2026-12-01T15:00:00Z");
+    const first = await makeCall({ madeAt: t0 });
+    const again = await makeCall({ madeAt: new Date(t0.getTime() + 5 * 60_000) });
+    const stillInside = await makeCall({ madeAt: new Date(t0.getTime() + 23 * 3600_000) });
+    const fresh = await makeCall({ madeAt: new Date(t0.getTime() + 25 * 3600_000) });
+    const otherSide = await makeCall({ madeAt: new Date(t0.getTime() + 6 * 60_000), side: "no" });
+    const otherDesk = await makeCall({ madeAt: new Date(t0.getTime() + 7 * 60_000), desk: "news" });
+    const repeatOf = async (id: number) => (await loadCall(id))!.repeatOf;
+    expect(await repeatOf(first.ids[0]!)).toBeNull();
+    expect(await repeatOf(again.ids[0]!)).toBe(first.ids[0]);
+    expect(await repeatOf(stillInside.ids[0]!)).toBe(first.ids[0]);
+    expect(await repeatOf(fresh.ids[0]!)).toBeNull();
+    expect(await repeatOf(otherSide.ids[0]!)).toBeNull();
+    expect(await repeatOf(otherDesk.ids[0]!)).toBeNull();
+    expect(again.repeat).toBe(true);
+    expect(first.repeat).toBe(false);
+  });
+
+  it("writes the legs of one idea together or not at all", async () => {
+    const madeAt = new Date("2026-12-01T15:00:00Z");
+    await saveCatalogue([{ ...rec(), marketId: "leg-p" }, { ...rec(), venue: "kalshi" as const, marketId: "LEG-K", venueCategory: "Economics" }], policy);
+    const sp = await saveCallSnapshot(bookSnap("polyus", "leg-p", new Date("2026-12-01T14:59:59Z")));
+    const sk = await saveCallSnapshot(bookSnap("kalshi", "LEG-K", new Date("2026-12-01T14:59:58Z")));
+    const depth = { yesBids: [[0.38, 200]] as [number, number][], yesAsks: [[0.4, 100], [0.46, 100]] as [number, number][] };
+    const legK = { desk: "gap", venue: "kalshi" as const, marketId: "LEG-K", side: "yes" as const, ourProbYes: 0.45, snapshotId: sk, feeTerms: K_TERMS, limitPrice: null, fill: paperBuy("yes", depth, K_TERMS, { maxContracts: 50 }), edgeAfterFees: 0.02, reasons: "leg", sources: [], aiModel: null, promptVersion: null };
+    const legP = { ...legK, venue: "polyus" as const, marketId: "leg-p", side: "no" as const, snapshotId: sp, feeTerms: P_TERMS, fill: paperBuy("no", depth, P_TERMS, { maxContracts: 50 }) };
+    // The second leg points at the wrong market's snapshot: nothing is written.
+    await expect(recordIdea([legK, { ...legP, snapshotId: sk }], { madeAt, groupId: "pair-x" })).rejects.toThrow(/different market/);
+    expect(await q("SELECT 1 FROM calls")).toHaveLength(0);
+    const ok = await recordIdea([legK, legP], { madeAt, groupId: "pair-x" });
+    expect(ok.ids).toHaveLength(2);
+    const rows = await q<{ group_id: string; venue: string }>("SELECT group_id, venue FROM calls ORDER BY id");
+    expect(rows.map((r) => [r.group_id, r.venue])).toEqual([["pair-x", "kalshi"], ["pair-x", "polyus"]]);
+  });
+
+  it("keeps corrections as separate timestamped notes; the call itself never changes", async () => {
+    const made = await makeCall();
+    const id = made.ids[0]!;
+    const before = await loadCall(id);
+    await addCallNote(id, "correction", "The settlement source is BLS, not BEA.", "owner");
+    await addCallNote(id, "note", "Checked on the venue site.", "owner");
+    await expect(addCallNote(id, "note", "   ", "owner")).rejects.toThrow(/needs some text/);
+    const notes = await loadNotes(id);
+    expect(notes.map((n) => n.kind)).toEqual(["correction", "note"]);
+    expect(await loadCall(id)).toEqual(before);
+  });
+
+  it("feeds the ledger: one call, then its published result", async () => {
+    const made = await makeCall();
+    let l = await buildLedger();
+    expect(l.calls).toHaveLength(1);
+    expect(l.calls[0]!.score.reason).toBe("not resolved yet");
+    expect(l.positions[0]!.status).toBe("open");
+    await saveResolution({ venue: "polyus", marketId: made.marketId, outcome: "yes", settlementValue: 1, resolvedAt: "2026-12-09T00:00:00Z", source: "test", venueStatus: null, raw: {} });
+    l = await buildLedger();
+    expect(l.calls[0]!.score.scored).toBe(true);
+    expect(l.calls[0]!.score.brierOurs).toBeCloseTo((0.45 - 1) ** 2, 9);
+    expect(l.calls[0]!.score.brierMarket).toBeCloseTo((0.39 - 1) ** 2, 9);
+    const p = l.positions[0]!;
+    expect(p.status).toBe("closed");
+    expect(p.pnl).toBeCloseTo(p.legs[0]!.contracts - p.cost - p.fees, 6);
+    expect(l.desks[0]).toMatchObject({ desk: "gap", calls: 1, scored: 1, positionsClosed: 1 });
+  });
+});
+
 // These rebuild the schema, so they run last.
 describe("migrations on a live database", () => {
   it("upgrades a database that already has the earlier migrations, keeping its data", async () => {
     const { migrations } = await import("@/db/migrations");
     await resetForTests();
     const p = getPool();
-    // The state production is in today: only migration 1 applied, with data.
+    // A database that stopped at migration 1 (as production once did), with data in it.
     await p.query(
       "CREATE TABLE schema_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
     );
@@ -300,6 +456,37 @@ describe("migrations on a live database", () => {
       return { outcome: "partial", processed: 0 };
     });
     expect(seen).toBe("abc");
+  });
+
+  it("upgrades the database production has today (migrations 1 and 2) without touching its records", async () => {
+    const { migrations } = await import("@/db/migrations");
+    await resetForTests();
+    const p = getPool();
+    await p.query(
+      "CREATE TABLE schema_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
+    );
+    for (const m of migrations.slice(0, 2)) {
+      await p.query(m.sql);
+      await p.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [m.version, m.name]);
+    }
+    // Records logged before the upgrade.
+    await saveCatalogue([{ ...rec(), marketId: "before-upgrade" }], policy);
+    await saveSnapshots([bookSnap("polyus", "before-upgrade", new Date("2026-12-01T04:00:00Z"))]);
+    const before = await p.query("SELECT id, read_at, yes_bids FROM price_snapshots");
+
+    await ensureMigrated();
+
+    const v = await p.query<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version");
+    expect(v.rows.map((r) => r.version)).toEqual(migrations.map((m) => m.version));
+    expect((await p.query("SELECT id, read_at, yes_bids FROM price_snapshots")).rows).toEqual(before.rows);
+    // And a call can be made on a market and snapshot that predate the upgrade.
+    const snapshotId = Number(before.rows[0].id);
+    const fill = paperBuy("yes", { yesBids: [[0.38, 200]], yesAsks: [[0.4, 100], [0.46, 100]] }, P_TERMS, { maxContracts: 5 });
+    const made = await recordIdea(
+      [{ desk: "gap", venue: "polyus", marketId: "before-upgrade", side: "yes", ourProbYes: 0.5, snapshotId, feeTerms: P_TERMS, limitPrice: null, fill, edgeAfterFees: 0.05, reasons: "after upgrade", sources: [], aiModel: null, promptVersion: null }],
+      { madeAt: new Date("2026-12-01T05:00:00Z") },
+    );
+    expect(made.ids).toHaveLength(1);
   });
 
   it("several instances starting at once apply each migration exactly once", async () => {

@@ -225,4 +225,189 @@ CREATE TRIGGER series_versions_append_only BEFORE UPDATE OR DELETE ON series_ver
 ALTER TABLE job_state ADD COLUMN lease_until timestamptz;
 `,
   },
+  {
+    version: 3,
+    name: "calls",
+    sql: `
+-- Every version of the rules that has made a call, with what it contained.
+CREATE TABLE rule_versions (
+  version text PRIMARY KEY,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  manifest jsonb NOT NULL
+);
+CREATE TRIGGER rule_versions_append_only BEFORE UPDATE OR DELETE ON rule_versions
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Calls. One row per call on one market. Append-only: a logged call is never
+-- edited or deleted; corrections go in call_notes.
+CREATE TABLE calls (
+  id bigserial PRIMARY KEY,
+  made_at timestamptz NOT NULL,
+  desk text NOT NULL,
+  venue text NOT NULL CHECK (venue IN ('kalshi','polyus')),
+  market_id text NOT NULL,
+  market_version_id bigint NOT NULL REFERENCES market_versions(id),
+  category text NOT NULL,
+  tradable_in_mi boolean NOT NULL,
+  side text NOT NULL CHECK (side IN ('yes','no')),
+  our_prob_yes numeric(8,6) NOT NULL CHECK (our_prob_yes >= 0 AND our_prob_yes <= 1),
+
+  -- The market's price at that moment, from one logged order-book snapshot.
+  snapshot_id bigint NOT NULL REFERENCES price_snapshots(id),
+  snapshot_read_at timestamptz NOT NULL,
+  yes_bid numeric(10,4),
+  yes_ask numeric(10,4),
+  yes_mid numeric(10,4),
+  last_price numeric(10,4),
+  yes_bids jsonb NOT NULL,
+  yes_asks jsonb NOT NULL,
+
+  -- The venue fee terms used, and the paper fill at the reference stake.
+  fee_terms jsonb NOT NULL,
+  limit_price numeric(10,4),
+  fill_possible boolean NOT NULL,
+  fill_limited_by text NOT NULL DEFAULT '',
+  fill_contracts numeric NOT NULL DEFAULT 0,
+  fill_avg_price numeric(10,4),
+  fill_cost numeric(14,6) NOT NULL DEFAULT 0,
+  fill_fee numeric(14,6) NOT NULL DEFAULT 0,
+  fill_parts jsonb NOT NULL DEFAULT '[]'::jsonb,
+  edge_after_fees numeric(10,4),
+
+  reasons text NOT NULL,
+  sources jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ai_model text,
+  prompt_version text,
+  rules_version text NOT NULL REFERENCES rule_versions(version),
+  exit_rule text NOT NULL DEFAULT 'hold to resolution',
+
+  -- The same desk calling the same market the same way within the window.
+  repeat_of bigint REFERENCES calls(id),
+  -- Links the calls that make up one idea (the two legs of a cross-venue gap).
+  group_id text,
+  extra jsonb NOT NULL DEFAULT '{}'::jsonb,
+
+  -- No hindsight: the price a call is judged against was read before the call.
+  CONSTRAINT calls_no_hindsight CHECK (snapshot_read_at <= made_at)
+);
+CREATE INDEX calls_desk_time ON calls (desk, made_at DESC);
+CREATE INDEX calls_market_time ON calls (venue, market_id, made_at DESC);
+CREATE INDEX calls_group ON calls (group_id);
+CREATE TRIGGER calls_append_only BEFORE UPDATE OR DELETE ON calls
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Corrections and notes on a call: separate, timestamped, append-only.
+CREATE TABLE call_notes (
+  id bigserial PRIMARY KEY,
+  call_id bigint NOT NULL REFERENCES calls(id),
+  at timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL CHECK (kind IN ('correction','note')),
+  body text NOT NULL,
+  author text NOT NULL
+);
+CREATE INDEX call_notes_call ON call_notes (call_id, at);
+CREATE TRIGGER call_notes_append_only BEFORE UPDATE OR DELETE ON call_notes
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+`,
+  },
+  {
+    version: 4,
+    name: "pairs-and-ai",
+    sql: `
+-- Every call to an AI model, with what it cost. The daily spend cap is checked
+-- against this table. Append-only.
+CREATE TABLE ai_usage (
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  et_day date NOT NULL,
+  purpose text NOT NULL,
+  model_requested text NOT NULL,
+  model_served text,
+  input_tokens integer NOT NULL DEFAULT 0,
+  output_tokens integer NOT NULL DEFAULT 0,
+  cache_read_tokens integer NOT NULL DEFAULT 0,
+  cache_write_tokens integer NOT NULL DEFAULT 0,
+  cost_usd numeric(12,6) NOT NULL DEFAULT 0,
+  outcome text NOT NULL,
+  detail text
+);
+CREATE INDEX ai_usage_day ON ai_usage (et_day);
+CREATE TRIGGER ai_usage_append_only BEFORE UPDATE OR DELETE ON ai_usage
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Cross-venue pair decisions: matches with the reason for each check, and the
+-- near-misses that were rejected and why. Append-only: a re-check after either
+-- market's text changes is a new row.
+CREATE TABLE pair_decisions (
+  id bigserial PRIMARY KEY,
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  kalshi_market_id text NOT NULL,
+  polyus_market_id text NOT NULL,
+  kalshi_version_id bigint NOT NULL REFERENCES market_versions(id),
+  polyus_version_id bigint NOT NULL REFERENCES market_versions(id),
+  kalshi_text_hash text NOT NULL,
+  polyus_text_hash text NOT NULL,
+  stage text NOT NULL CHECK (stage IN ('triage','final')),
+  verdict text NOT NULL CHECK (verdict IN ('match','near_miss','different')),
+  polarity text CHECK (polarity IN ('same','inverted')),
+  same_outcome boolean,
+  same_outcome_why text,
+  same_rules boolean,
+  same_rules_why text,
+  same_deadline boolean,
+  same_deadline_why text,
+  residual_risk text,
+  summary text NOT NULL,
+  candidate_score numeric(6,3),
+  shared_terms jsonb,
+  ai_model text NOT NULL,
+  prompt_version text NOT NULL,
+  rules_version text NOT NULL,
+  -- A match must pass all three checks and have a clear polarity.
+  CONSTRAINT pair_match_needs_all_checks CHECK (
+    verdict <> 'match'
+    OR (stage = 'final' AND same_outcome AND same_rules AND same_deadline AND polarity IS NOT NULL)
+  )
+);
+CREATE INDEX pair_decisions_pair ON pair_decisions (kalshi_market_id, polyus_market_id, id DESC);
+CREATE INDEX pair_decisions_verdict ON pair_decisions (verdict, decided_at DESC);
+CREATE TRIGGER pair_decisions_append_only BEFORE UPDATE OR DELETE ON pair_decisions
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Candidate pairs waiting for the AI check. Operational: a row leaves when its
+-- decision is logged in pair_decisions. Work that meets the spend cap waits here.
+CREATE TABLE pair_queue (
+  kalshi_market_id text NOT NULL,
+  polyus_market_id text NOT NULL,
+  kalshi_text_hash text NOT NULL,
+  polyus_text_hash text NOT NULL,
+  stage text NOT NULL CHECK (stage IN ('triage','final')),
+  score numeric(6,3) NOT NULL,
+  shared_terms jsonb,
+  triage_note text,
+  queued_at timestamptz NOT NULL DEFAULT now(),
+  attempts integer NOT NULL DEFAULT 0,
+  last_error text,
+  last_attempt_at timestamptz,
+  PRIMARY KEY (kalshi_market_id, polyus_market_id)
+);
+CREATE INDEX pair_queue_stage ON pair_queue (stage, score DESC);
+
+-- Event-level fee overrides as published by the venue (Kalshi). Append-only.
+CREATE TABLE event_fee_changes (
+  venue text NOT NULL,
+  change_id text NOT NULL,
+  event_id text NOT NULL,
+  series_id text,
+  fee_type_override text,
+  fee_multiplier_override numeric,
+  scheduled_at timestamptz NOT NULL,
+  seen_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (venue, change_id)
+);
+CREATE INDEX event_fee_changes_event ON event_fee_changes (venue, event_id, scheduled_at DESC);
+CREATE TRIGGER event_fee_changes_append_only BEFORE UPDATE OR DELETE ON event_fee_changes
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+`,
+  },
 ];

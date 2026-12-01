@@ -28,6 +28,9 @@ export const SOURCE_LABELS: Record<string, string> = {
   "polyus.books": "Polymarket US order books (watched markets)",
   "polyus.resolutions": "Polymarket US results",
   "job.watchlist": "Watch list picker",
+  "gap.matching": "Cross-venue matching (AI check of candidate pairs)",
+  "gap.scan": "Cross-venue gap scan (confirmed pairs)",
+  ai: "AI model calls",
 };
 
 export function errorText(e: unknown): string {
@@ -88,6 +91,8 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "polyus.books": 30,
   "polyus.resolutions": 180,
   "job.watchlist": 180,
+  "gap.matching": 45,
+  "gap.scan": 30,
 };
 
 export interface HealthView extends HealthRow {

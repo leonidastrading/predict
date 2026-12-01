@@ -56,8 +56,12 @@ export async function kalshiCatalogue(ctx: JobContext): Promise<JobResult> {
     const readAt = new Date();
     const events = page.events ?? [];
 
-    // Series give category and fee type. Read any we have not seen yet.
-    const seriesIds = [...new Set(events.map((e) => e.series_ticker).filter(Boolean))];
+    // Series give category and fee type. Read any we have not seen yet, but
+    // only for events we will catalogue (an event carries its own category).
+    const wanted = settings.catalogue.includeSports
+      ? events
+      : events.filter((e) => normaliseCategory("kalshi", e.category) !== "sports");
+    const seriesIds = [...new Set(wanted.map((e) => e.series_ticker).filter(Boolean))];
     const known = await latestSeries("kalshi", seriesIds);
     let fetched = 0;
     for (const sid of seriesIds) {

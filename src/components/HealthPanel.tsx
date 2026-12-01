@@ -10,7 +10,7 @@ export function DownBanner({ rows }: { rows: HealthView[] }) {
       {down
         .map((r) =>
           r.status === "failing"
-            ? `${r.label} (failing since ${fmtET(r.last_error_at)})`
+            ? `${r.label}: ${(r.last_error ?? "failing").slice(0, 140)} (since ${fmtET(r.last_error_at)})`
             : r.last_run_at
               ? `${r.label} (no report ${ago(r.last_run_at)})`
               : `${r.label} (has not run yet)`,
@@ -32,6 +32,18 @@ const DETAIL_LABELS: Record<string, string> = {
   checked: "checked",
   due: "due",
   errors: "errors",
+  waitingFirstPass: "waiting for first pass",
+  waitingCarefulCheck: "waiting for careful check",
+  matchesThisRun: "matches this run",
+  spentTodayUsd: "AI spend today ($)",
+  dailyCapUsd: "daily cap ($)",
+  repeatedlyFailing: "checks failing repeatedly",
+  waiting: "waiting",
+  confirmedPairs: "confirmed pairs",
+  scanned: "scanned",
+  withGapAfterFees: "with a gap after fees",
+  callsWritten: "calls written",
+  repeats: "repeats",
 };
 
 function detailText(d: Record<string, unknown> | null): string {

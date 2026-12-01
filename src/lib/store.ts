@@ -231,6 +231,34 @@ export async function saveSnapshots(snaps: Snapshot[], opts: SaveSnapshotOptions
   });
 }
 
+/**
+ * Always write this order-book snapshot and return its id. Used at the moment
+ * of a call, so the call points at the exact read it was made on (even when
+ * the book had not changed since the last logged snapshot).
+ */
+export async function saveCallSnapshot(s: Snapshot): Promise<number> {
+  if (s.source !== "book") throw new Error("a call snapshot must be an order-book read");
+  return tx(async (c) => {
+    const ins = await c.query<{ id: string }>(
+      `INSERT INTO price_snapshots (venue, market_id, read_at, source, yes_bid, yes_ask, no_bid, no_ask,
+         last_price, yes_bid_size, yes_ask_size, yes_bids, yes_asks, volume, volume_24h, open_interest, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+      [
+        s.venue, s.marketId, s.readAt, s.source, s.yesBid, s.yesAsk, s.noBid, s.noAsk, s.lastPrice, s.yesBidSize,
+        s.yesAskSize, JSON.stringify(s.yesBids ?? []), JSON.stringify(s.yesAsks ?? []), s.volume, s.volume24h,
+        s.openInterest, s.status,
+      ],
+    );
+    await c.query(
+      `UPDATE markets SET book_sig = $3, book_sig_at = $4,
+         last_snapshot_at = GREATEST(COALESCE(last_snapshot_at, $4), $4)
+       WHERE venue = $1 AND market_id = $2`,
+      [s.venue, s.marketId, snapshotSig(s), s.readAt],
+    );
+    return Number(ins.rows[0]!.id);
+  });
+}
+
 export async function recordPass(venue: string, source: string, startedAt: string, marketsRead: number, written: number) {
   await q(
     "INSERT INTO snapshot_passes (venue, source, started_at, finished_at, markets_read, snapshots_written) VALUES ($1,$2,$3,now(),$4,$5)",

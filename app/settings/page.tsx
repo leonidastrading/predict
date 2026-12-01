@@ -5,6 +5,11 @@ import { getSettings, setSetting } from "@/lib/settings";
 import { fmtET } from "@/lib/time";
 import { HealthTable } from "@/components/HealthPanel";
 import { pickWatchlist } from "@/jobs/books";
+import { AI_PRICES, aiKeyPresent, spentOn } from "@/lib/ai";
+import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
+import { GAP_RULES } from "@/rules/gap";
+import { SCORING_RULES } from "@/rules/scoring";
+import { RULES_FROZEN, freezeBlockers, rulesVersion } from "@/rules/version";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +61,32 @@ async function saveCatalogueSettings(form: FormData) {
   revalidatePath("/settings");
 }
 
+async function saveBook(form: FormData) {
+  "use server";
+  const n = (k: string, min: number, max: number) => {
+    const v = Number(form.get(k));
+    if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${k} must be between ${min} and ${max}`);
+    return v;
+  };
+  const list = (k: string) =>
+    String(form.get(k) ?? "")
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean);
+  await setSetting(
+    "book",
+    {
+      positionDollars: n("positionDollars", 1, 100_000),
+      maxNewPerDay: Math.round(n("maxNewPerDay", 1, 1000)),
+      desks: list("desks"),
+      categories: CATEGORIES.filter((c) => form.get(`cat_${c}`) === "on"),
+      includeNotTradableInMi: form.get("includeNotTradableInMi") === "on",
+    },
+    "changed on the Settings page",
+  );
+  revalidatePath("/settings");
+}
+
 async function saveAi(form: FormData) {
   "use server";
   const cap = Number(form.get("dailyCapUsd"));
@@ -66,7 +97,8 @@ async function saveAi(form: FormData) {
 }
 
 export default async function SettingsPage() {
-  const [s, health, events] = await Promise.all([getSettings(), healthView(), recentEvents(40)]);
+  const [s, health, events, aiSpent] = await Promise.all([getSettings(), healthView(), recentEvents(40), spentOn()]);
+  const blockers = freezeBlockers();
   return (
     <>
       <h1>Settings</h1>
@@ -145,18 +177,99 @@ export default async function SettingsPage() {
         <button type="submit">Save catalogue settings</button>
       </form>
 
+      <h2>Paper book</h2>
+      <form action={saveBook} className="card">
+        <p className="small muted">
+          The book decides which calls become paper positions and how big. Changing it re-runs the book from the same
+          calls. It never changes a call or its score.
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+          <label>
+            Dollars per position (fees included)
+            <input name="positionDollars" type="number" step="1" defaultValue={s.book.positionDollars} />
+          </label>
+          <label>
+            Most new positions a day
+            <input name="maxNewPerDay" type="number" step="1" defaultValue={s.book.maxNewPerDay} />
+          </label>
+          <label>
+            Desks to take (comma-separated; empty means all)
+            <input name="desks" defaultValue={s.book.desks.join(", ")} placeholder="gap" />
+          </label>
+        </div>
+        <p className="small" style={{ marginBottom: 4 }}>
+          Categories to take (none ticked means all):
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px" }}>
+          {CATEGORIES.map((c) => (
+            <label key={c} style={{ flexDirection: "row", alignItems: "center", gap: 6, color: "var(--text)" }}>
+              <input type="checkbox" name={`cat_${c}`} defaultChecked={s.book.categories.includes(c)} />
+              {c}
+            </label>
+          ))}
+        </div>
+        <p>
+          <label style={{ flexDirection: "row", alignItems: "center", gap: 6, color: "var(--text)" }}>
+            <input type="checkbox" name="includeNotTradableInMi" defaultChecked={s.book.includeNotTradableInMi} />
+            Also take markets not tradable in Michigan (paper study only)
+          </label>
+        </p>
+        <button type="submit">Save book settings</button>
+      </form>
+
       <h2>AI research</h2>
       <form action={saveAi} className="card">
+        <p className="small">
+          Anthropic key: <strong>{aiKeyPresent() ? "set" : "not set"}</strong>
+          {aiKeyPresent() ? "." : ". Add ANTHROPIC_API_KEY in Vercel and redeploy; matching waits until then."} Spent today:{" "}
+          <strong>${aiSpent.toFixed(2)}</strong> of ${s.ai.dailyCapUsd.toFixed(2)}.
+        </p>
         <label>
           Daily spend cap (US dollars). Research that reaches it waits for the reset at midnight ET; it is never dropped.
           <input name="dailyCapUsd" type="number" step="0.5" defaultValue={s.ai.dailyCapUsd} />
         </label>
         <p className="small muted">
-          Models: {s.ai.triageModel} for first-pass triage, {s.ai.finalModel} for the final call. AI calls start in step
-          3.
+          Models: {s.ai.triageModel} for the cheap first pass, {s.ai.finalModel} for the careful check (with
+          Anthropic&apos;s server-side fallback switched on, so a declined request is retried on its default substitute
+          model). Spend is worked out from token counts at Anthropic&apos;s list prices as of {AI_PRICES.asOf}; if prices
+          change, the cap is only as exact as that list.
         </p>
         <button type="submit">Save AI settings</button>
       </form>
+
+      <h2>Rules</h2>
+      <div className="card small">
+        <p style={{ marginTop: 0 }}>
+          Rules version <span className="mono">{rulesVersion()}</span>.{" "}
+          {RULES_FROZEN ? "Frozen." : "Not frozen yet: every call is a trial."} Rules live in the code, not on this page;
+          each call records the version it was made under.
+        </p>
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
+          <li>
+            Kalshi fee: {KALSHI_FEE_RULES.takerRate} x series multiplier x contracts x price x (1 - price), rounded as
+            Kalshi documents for an ordinary account.{" "}
+            {KALSHI_FEE_RULES.rateConfirmed ? (
+              "Rate confirmed."
+            ) : (
+              <strong>Rate not confirmed: {KALSHI_FEE_RULES.rateSource}.</strong>
+            )}
+          </li>
+          <li>
+            Polymarket US fee: the market&apos;s own coefficient x contracts x price x (1 - price);{" "}
+            {POLYUS_FEE_RULES.rounding}.
+          </li>
+          <li>Paper fills: at the asks shown in the logged order book, whole contracts, never more than the depth shown.</li>
+          <li>
+            Gap desk: a call needs at least {(GAP_RULES.minEdgePerContract * 100).toFixed(0)} cent a contract locked in
+            after both venues&apos; fees; the fill logged on a call uses a ${GAP_RULES.referenceStake} reference stake.
+          </li>
+          <li>
+            Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is
+            counted but scored once.
+          </li>
+        </ul>
+        {blockers.length > 0 && <p style={{ marginBottom: 0 }}>Before the rules can be frozen: {blockers.join(" ")}</p>}
+      </div>
 
       <h2>Source health</h2>
       <HealthTable rows={health} />

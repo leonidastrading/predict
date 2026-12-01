@@ -5,6 +5,7 @@
 //   GET /series/{series_ticker}                                           (category, fee_type, fee_multiplier)
 //   GET /markets/orderbooks?tickers=..(<=100)                             (bids only; asks implied)
 //   GET /markets?status=settled&min_settled_ts=                           (results)
+//   GET /events/fee_changes                                               (event-level fee overrides)
 // Prices are dollar strings ("0.4200"), counts fixed-point strings ("13.00").
 // Orderbook arrays are ascending; the best bid is the LAST element.
 // A YES bid at X is a NO ask at 1-X, and a NO bid at Y is a YES ask at 1-Y.
@@ -132,7 +133,7 @@ export function kalshiFeeSchedule(series: KalshiSeries | null): FeeSchedule {
   return {
     model,
     venueFeeType: t,
-    coefficient: null, // base coefficient comes from Kalshi's published fee schedule (step 2 fill model)
+    coefficient: null, // the base rate is a rule, not venue data: see src/rules/fees.ts
     multiplier: typeof series.fee_multiplier === "number" ? series.fee_multiplier : null,
     source: `GET /series/${series.ticker}`,
   };
@@ -311,4 +312,21 @@ export async function fetchKalshiMarkets(tickers: string[], opts: GetOptions) {
   u.searchParams.set("tickers", tickers.join(","));
   u.searchParams.set("limit", "1000");
   return getJson<{ cursor?: string; markets: KalshiMarket[] }>(u.toString(), opts);
+}
+
+export interface KalshiEventFeeChange {
+  id: string;
+  event_ticker: string;
+  series_ticker?: string;
+  fee_type_override: string | null;
+  fee_multiplier_override: number | null;
+  scheduled_ts: string;
+}
+
+/** GET /events/fee_changes: event-level fee overrides layered on the series fee (public). */
+export async function fetchKalshiEventFeeChanges(cursor: string | null, opts: GetOptions) {
+  const u = new URL(`${KALSHI_BASE}/events/fee_changes`);
+  u.searchParams.set("limit", "1000");
+  if (cursor) u.searchParams.set("cursor", cursor);
+  return getJson<{ cursor?: string; event_fee_changes: KalshiEventFeeChange[] }>(u.toString(), opts);
 }

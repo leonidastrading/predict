@@ -1,8 +1,209 @@
-export default function Page() {
+import Link from "next/link";
+import { aiKeyPresent, spentOn } from "@/lib/ai";
+import { pct } from "@/lib/num";
+import { getSettings } from "@/lib/settings";
+import { ago, fmtET } from "@/lib/time";
+import { PAIR_RULES, activePairs, listPairs, queueCounts, type PairRow } from "@/desks/gap/pairs";
+import { pairDisplays } from "@/desks/gap/scan";
+import { GAP_RULES } from "@/rules/gap";
+import { KALSHI_FEE_RULES } from "@/rules/fees";
+
+export const dynamic = "force-dynamic";
+
+const yesNo = (b: boolean | null) => (b === null ? "not checked" : b ? "yes" : "no");
+const price = (p: number | null | undefined) => (p === null || p === undefined ? "none" : pct(p, 1));
+
+function Checks({ p }: { p: PairRow }) {
+  if (p.stage === "triage") return null;
+  return (
+    <ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+      <li>
+        Same outcome: <strong>{yesNo(p.sameOutcome)}</strong>. {p.sameOutcomeWhy}
+      </li>
+      <li>
+        Same resolution source and rules: <strong>{yesNo(p.sameRules)}</strong>. {p.sameRulesWhy}
+      </li>
+      <li>
+        Same deadline: <strong>{yesNo(p.sameDeadline)}</strong>. {p.sameDeadlineWhy}
+      </li>
+      {p.residualRisk && <li>What could still go wrong: {p.residualRisk}</li>}
+    </ul>
+  );
+}
+
+function MarketLinks({ p }: { p: PairRow }) {
   return (
     <>
-      <h1>Gaps</h1>
-      <div className="note muted">Cross-venue pairs, the reason each pair matches, and the near-misses rejected (with why) arrive in step 2.</div>
+      <div>
+        <span className="chip">Kalshi</span>{" "}
+        <Link href={`/markets/kalshi/${encodeURIComponent(p.kalshiMarketId)}`}>{p.kalshiTitle}</Link>
+      </div>
+      <div>
+        <span className="chip">Polymarket US</span>{" "}
+        <Link href={`/markets/polyus/${encodeURIComponent(p.polyusMarketId)}`}>{p.polyusTitle}</Link>
+      </div>
+    </>
+  );
+}
+
+export default async function GapsPage() {
+  const [active, nearFinal, queue, settings, spent] = await Promise.all([
+    activePairs(),
+    listPairs("near_miss", 150),
+    queueCounts(),
+    getSettings(),
+    spentOn(),
+  ]);
+  const shown = await pairDisplays(active);
+  const hasKey = aiKeyPresent();
+
+  return (
+    <>
+      <h1>Cross-venue gaps</h1>
+      <p className="lead">
+        The same question priced differently on Kalshi and Polymarket US. A pair counts only when an AI check, shown
+        beside it, finds the same outcome, the same resolution source and rules, and the same deadline. A gap counts only
+        after both venues&apos; asks and fees.
+      </p>
+
+      {!hasKey && (
+        <div className="alert">
+          Matching is waiting for the Anthropic key. Set <span className="mono">ANTHROPIC_API_KEY</span> in Vercel and
+          redeploy. Candidate pairs are being queued meanwhile; nothing is lost.
+        </div>
+      )}
+      {!KALSHI_FEE_RULES.rateConfirmed && (
+        <div className="note small" style={{ marginTop: 8 }}>
+          Kalshi&apos;s fee rate ({KALSHI_FEE_RULES.takerRate}) is <strong>not confirmed</strong>: it comes from a worked
+          example in Kalshi&apos;s API documentation, because Kalshi&apos;s fee schedule page blocks automated reads. Gaps
+          and paper results use it for now. The rules cannot be frozen until it is checked.
+        </div>
+      )}
+
+      <div className="grid" style={{ marginTop: 12 }}>
+        <div className="card">
+          <div className="stat">{active.length}</div>
+          <div className="muted small">confirmed pairs being scanned</div>
+        </div>
+        <div className="card">
+          <div className="stat">{(queue.triage + queue.final).toLocaleString()}</div>
+          <div className="muted small">
+            candidate pairs waiting ({queue.triage.toLocaleString()} for the first pass, {queue.final.toLocaleString()} for
+            the careful check)
+          </div>
+        </div>
+        <div className="card">
+          <div className="stat">
+            ${spent.toFixed(2)} <span className="muted small">of ${settings.ai.dailyCapUsd.toFixed(2)}</span>
+          </div>
+          <div className="muted small">AI spend today. At the cap, checks wait for midnight ET.</div>
+        </div>
+      </div>
+
+      <h2>Confirmed pairs</h2>
+      {shown.length === 0 ? (
+        <div className="note muted">None yet. Pairs appear here once the AI check has confirmed them.</div>
+      ) : (
+        shown.map(({ pair, kalshi, polyus, assessment }) => {
+          const best = assessment?.best ?? null;
+          return (
+            <div key={pair.decisionId} id={`pair-${pair.decisionId}`} className="card" style={{ marginBottom: 12 }}>
+              <MarketLinks p={pair} />
+              <p className="small" style={{ margin: "8px 0 0" }}>
+                <strong>Why they match:</strong> {pair.summary}
+                {pair.polarity === "inverted" ? " (The two are worded the opposite way: YES on one is NO on the other.)" : ""}
+              </p>
+              <Checks p={pair} />
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Venue</th>
+                      <th className="num">Yes bid</th>
+                      <th className="num">Yes ask</th>
+                      <th>Order book read</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Kalshi</td>
+                      <td className="num">{price(kalshi?.yesBid)}</td>
+                      <td className="num">{price(kalshi?.yesAsk)}</td>
+                      <td className="small">{kalshi ? fmtET(kalshi.readAt) : "not yet"}</td>
+                    </tr>
+                    <tr>
+                      <td>Polymarket US</td>
+                      <td className="num">{price(polyus?.yesBid)}</td>
+                      <td className="num">{price(polyus?.yesAsk)}</td>
+                      <td className="small">{polyus ? fmtET(polyus.readAt) : "not yet"}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="small" style={{ margin: "8px 0 0" }}>
+                {!assessment ? (
+                  <span className="muted">Waiting for the first order-book snapshots of both markets.</span>
+                ) : best ? (
+                  <>
+                    <span className="chip ok">gap after fees</span> Buying {best.sideA.toUpperCase()} on Kalshi and{" "}
+                    {best.sideB.toUpperCase()} on Polymarket US locks in about{" "}
+                    {(best.gap.edgePerContract * 100).toFixed(1)} cents a contract on {best.gap.contracts} contracts at
+                    the ${GAP_RULES.referenceStake} reference stake.
+                  </>
+                ) : (
+                  <>
+                    <span className="chip">no call</span> Prices are about{" "}
+                    {assessment.quoted === null ? "not comparable" : `${(assessment.quoted * 100).toFixed(1)} cents apart`};{" "}
+                    {assessment.blocked}.
+                  </>
+                )}
+              </p>
+              <p className="muted small" style={{ margin: "6px 0 0" }}>
+                Checked {fmtET(pair.decidedAt)} by {pair.aiModel} (prompt {pair.promptVersion}). Uses the last logged
+                order books; the scan itself reads both books fresh every 5 minutes.
+              </p>
+            </div>
+          );
+        })
+      )}
+
+      <h2>Near-misses rejected, and why</h2>
+      {nearFinal.length === 0 ? (
+        <div className="note muted">None yet.</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Pair</th>
+                <th>Why it is not a match</th>
+                <th>Checked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {nearFinal.map((p) => (
+                <tr key={p.decisionId} id={`pair-${p.decisionId}`}>
+                  <td>
+                    <MarketLinks p={p} />
+                  </td>
+                  <td className="small">
+                    {p.summary}
+                    <Checks p={p} />
+                  </td>
+                  <td className="small">
+                    {ago(p.decidedAt)}
+                    <div className="muted">{p.stage === "final" ? "careful check" : "first pass"}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">
+        Showing the latest 150 near-misses. Markets closing within {PAIR_RULES.minHoursToClose} hours are not matched,
+        so daily markets (crypto prices, weather) are left out for now.
+      </p>
     </>
   );
 }
