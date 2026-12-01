@@ -48,6 +48,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   "attention.wikipedia": "Wikipedia pageviews for politics and culture subjects (daily, logged only)",
   "data.official": "Official data: NY Fed rates, Treasury yields, mortgage rates, global temperature, earthquakes, hurricanes",
   "options.deribit": "Deribit options-implied odds for bitcoin and ether markets (logged only)",
+  "crowds.consensus": "Other forecasters (PredictIt, Manifold) matched to watched markets (logged only)",
   "fees.polyus": "Polymarket US fee model against real fills (not checkable: no fee on trade records)",
   ai: "AI model calls",
 };
@@ -130,6 +131,7 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "attention.wikipedia": 26 * 60,
   "data.official": 8 * 60,
   "options.deribit": 3 * 60,
+  "crowds.consensus": 8 * 60,
   "fees.polyus": 26 * 60,
 };
 
