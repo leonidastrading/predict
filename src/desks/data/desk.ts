@@ -11,7 +11,7 @@ import { callCandidates, type SideChoice } from "@/desks/single";
 import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
 import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, withFirstReleases, type Change, type NowcastMonth } from "@/sources/clevelandfed";
 import { GDPNOW_PAGE, fetchGdpNow } from "@/sources/gdpnow";
-import { FIRST_RELEASE_SERIES, FRED_KEY, FRED_SERIES, fetchFredFirstReleases } from "@/sources/apis";
+import { FIRST_RELEASE_SERIES, FRED_KEY, FRED_SERIES, changesFromVintage, fetchFredAsOf, fetchFredFirstReleases } from "@/sources/apis";
 import { MPT_PAGE, NYFED_PAGE, fetchGdpNowHistory, fetchMpt, fetchNyFed, gdpNowErrorsByDays } from "@/sources/fedfiles";
 import type { Snapshot } from "@/venues/types";
 
@@ -163,20 +163,35 @@ async function firstReleases(): Promise<Map<string, { day: string; value: number
  */
 async function readFirstReleases(opts: GetOptions): Promise<string> {
   if (!process.env[FRED_KEY]?.trim()) throw new Error(`waiting for ${FRED_KEY} to be set in Vercel`);
+  // Months already done, so each run only works on what is new (a backlog clears over a few runs).
+  const done = new Set(
+    (await q<{ subject: string }>(`SELECT DISTINCT subject FROM actuals WHERE source = 'alfred' AND subject LIKE '%:pch:%'`)).map((r) => r.subject),
+  );
+  const started = Date.now();
   let fresh = 0;
-  let read = 0;
+  let left = 0;
   for (const [measure, id] of Object.entries(FIRST_RELEASE_SERIES)) {
-    for (const units of ["pch", "pc1"] as const) {
-      const obs = await fetchFredFirstReleases(id, opts, process.env, 120, units);
-      read += obs.length;
-      for (const o of obs) {
-        if (o.value === null) continue;
+    // Each month's first release, with the day it came out (levels; output_type 4).
+    const firsts = await fetchFredFirstReleases(id, opts, process.env, ALFRED_MONTHS, "lin");
+    for (const o of firsts) {
+      if (o.value === null || done.has(`${id}:pch:${o.date}`)) continue;
+      if (Date.now() - started > ALFRED_BUDGET_MS) {
+        left += 1;
+        continue;
+      }
+      const month = o.date.slice(0, 7);
+      const [y, m] = month.split("-").map(Number) as [number, number];
+      const from = `${y - 1}-${String(m).padStart(2, "0")}-01`;
+      const asOf = await fetchFredAsOf(id, o.realtimeStart, from, o.date, opts);
+      const ch = changesFromVintage(asOf, month);
+      for (const [units, value] of [["pch", ch.pch], ["pc1", ch.pc1]] as const) {
+        if (value === null) continue;
         const r = await saveActual({
           source: "alfred",
           subject: `${id}:${units}:${o.date}`,
-          value: Math.round(o.value * 1e4) / 1e4,
+          value,
           unit: units === "pch" ? `${measure}, percent change over the month, first release` : `${measure}, percent change over twelve months, first release`,
-          detail: { vintageDate: o.realtimeStart, release: "initial" },
+          detail: { vintageDate: o.realtimeStart, release: "initial", computedFrom: "levels of the first-release vintage" },
           url: `https://alfred.stlouisfed.org/series?seid=${id}`,
           sourceTime: new Date(`${o.realtimeStart}T12:00:00Z`),
         });
@@ -184,8 +199,12 @@ async function readFirstReleases(opts: GetOptions): Promise<string> {
       }
     }
   }
-  return `${read} first release(s) read, ${fresh} new`;
+  return `${fresh} first-release change(s) logged${left ? `, ${left} month(s) left for the next run` : ", none left"}`;
 }
+
+/** How many past months of first releases to keep, and how long one run may spend on them. */
+const ALFRED_MONTHS = 120;
+const ALFRED_BUDGET_MS = 20_000;
 
 async function readChicago(opts: GetOptions): Promise<string> {
   const f = await fetchUnrateForecast(opts);

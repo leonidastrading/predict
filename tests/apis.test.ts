@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { alpacaMissing, fetchAlpacaNews, parseAlpacaNews, parseBskyMentions, parseFred } from "@/sources/apis";
+import { alpacaMissing, changesFromVintage, fetchAlpacaNews, parseAlpacaNews, parseBskyMentions, parseFred } from "@/sources/apis";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,5 +34,17 @@ describe("FRED observations", () => {
       { date: "2026-10-01", value: 4.4, realtimeStart: "2026-11-06" },
       { date: "2026-11-01", value: null, realtimeStart: "2026-12-05" },
     ]);
+  });
+});
+
+describe("first-release changes from one vintage", () => {
+  it("computes the change over the month and over twelve months from that vintage's levels", () => {
+    const obs = [
+      { date: "2025-10-01", value: 300, realtimeStart: "2026-11-13" },
+      { date: "2026-09-01", value: 309, realtimeStart: "2026-11-13" },
+      { date: "2026-10-01", value: 309.618, realtimeStart: "2026-11-13" },
+    ];
+    expect(changesFromVintage(obs, "2026-10")).toEqual({ pch: 0.2, pc1: 3.206 });
+    expect(changesFromVintage(obs.slice(1), "2026-10").pc1).toBeNull();
   });
 });

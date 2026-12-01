@@ -129,8 +129,37 @@ export async function fetchFredFirstReleases(
 }
 
 /**
+ * A series as it stood on one vintage date (realtime_start = realtime_end =
+ * that day), for observations from `from` to `to`. FRED refuses percent
+ * changes with output_type 4 ("units must be 'lin'", seen live 2026-12-01),
+ * so first-release changes are computed from the levels of the same vintage.
+ */
+export async function fetchFredAsOf(seriesId: string, vintage: string, from: string, to: string, opts: GetOptions, env: Env = process.env): Promise<FredObs[]> {
+  const url =
+    `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json` +
+    `&realtime_start=${vintage}&realtime_end=${vintage}&observation_start=${from}&observation_end=${to}`;
+  return parseFred(await getJson(url, opts));
+}
+
+/** Percent changes from levels of one vintage: over the month and over twelve months. Null when a level is missing. */
+export function changesFromVintage(obs: FredObs[], month: string): { pch: number | null; pc1: number | null } {
+  const at = (d: string) => obs.find((o) => o.date === d)?.value ?? null;
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const prev = m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, "0")}-01`;
+  const yearAgo = `${y - 1}-${String(m).padStart(2, "0")}-01`;
+  const now = at(`${month}-01`);
+  const p = at(prev);
+  const ya = at(yearAgo);
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  return {
+    pch: now !== null && p !== null && p !== 0 ? r4((now / p - 1) * 100) : null,
+    pc1: now !== null && ya !== null && ya !== 0 ? r4((now / ya - 1) * 100) : null,
+  };
+}
+
+/**
  * ALFRED first releases of the inflation figures the Cleveland Fed nowcasts,
- * as percent changes (FRED computes the change within each vintage), so a
+ * as percent changes computed within each first-release vintage, so a
  * nowcast's misses are measured against what was first published, not
  * against later revisions.
  */
