@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   billPage,
+  congressOn,
   jsonOrPageText,
   keyFor,
   parseBeaGdp,
@@ -125,6 +126,9 @@ describe("Congress.gov", () => {
     const bills = parseBills({ bills: [{ congress: 119, type: "HR", number: "1", title: "A bill", latestAction: { actionDate: "2026-11-30", text: "Passed House." }, updateDate: "2026-11-30" }] });
     expect(bills[0]).toMatchObject({ id: "119-hr-1", action: "Passed House." });
     expect(billPage("119-hr-1")).toBe("https://www.congress.gov/bill/119th-congress/house-bill/1");
+    expect(congressOn(new Date("2026-12-01T00:00:00Z"))).toBe(119);
+    expect(congressOn(new Date("2027-01-02T00:00:00Z"))).toBe(119);
+    expect(congressOn(new Date("2027-01-04T00:00:00Z"))).toBe(120);
     expect(billPage("121-s-5")).toBe("https://www.congress.gov/bill/121st-congress/senate-bill/5");
   });
 });
@@ -181,6 +185,8 @@ describe("schedule", () => {
     expect(isDue(undefined, 6, now)).toBe(true);
     expect(isDue({ lastTriedAt: now - 2 * h }, KEYED_RULES.everyHours.bea, now)).toBe(false);
     expect(isDue({ lastTriedAt: now - 2 * h, failed: true }, KEYED_RULES.everyHours.bea, now)).toBe(true);
+    // The next hourly run retries even when it starts a few seconds short of an hour later.
+    expect(isDue({ lastTriedAt: now - h + 10_000, failed: true }, KEYED_RULES.everyHours.bea, now)).toBe(true);
     expect(isDue({ lastTriedAt: now - 7 * h }, KEYED_RULES.everyHours.bea, now)).toBe(true);
   });
 });

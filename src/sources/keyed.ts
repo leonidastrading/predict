@@ -315,9 +315,20 @@ export function parseBills(j: { bills?: { congress?: number; type?: string; numb
     .map((b) => ({ id: `${b.congress}-${b.type!.toLowerCase()}-${b.number}`, title: b.title ?? "", actionDate: b.latestAction?.actionDate ?? null, action: b.latestAction?.text ?? "", updated: b.updateDate ?? null }));
 }
 
-export async function fetchBills(key: string, since: Date, opts: GetOptions, limit = 100): Promise<BillRow[]> {
-  const from = `${since.toISOString().slice(0, 19)}Z`;
-  const url = `https://api.congress.gov/v3/bill?format=json&limit=${limit}&fromDateTime=${from}`;
+/** The Congress in session on a date (the 119th runs from January 3, 2025 to January 3, 2027). */
+export function congressOn(d: Date): number {
+  const y = d.getUTCFullYear();
+  const early = d.getUTCMonth() === 0 && d.getUTCDate() < 3;
+  return Math.floor((y - (early ? 1 : 0) - 1789) / 2) + 1;
+}
+
+/**
+ * Bills of the current Congress. The documented default order is by latest
+ * action, so no update-date filter is used (it brought back old bills whose
+ * records were merely refreshed); the job keeps the ones acted on recently.
+ */
+export async function fetchBills(key: string, now: Date, opts: GetOptions, limit = 250): Promise<BillRow[]> {
+  const url = `https://api.congress.gov/v3/bill/${congressOn(now)}?format=json&limit=${limit}`;
   return parseBills(await getJson(url, { ...opts, headers: { "x-api-key": key } }));
 }
 

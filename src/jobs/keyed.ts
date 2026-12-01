@@ -41,7 +41,8 @@ import {
 
 export const KEYED_RULES = {
   everyHours: { metaculus: 6, bea: 6, census: 6, eia: 6, noaa: 6, congress: 6, courtlistener: 12, youtube: 6, odds: 24 } satisfies Record<KeyedService, number>,
-  retryFailedAfterHours: 1,
+  /** Just under an hour, so the hourly run after a failure always retries. */
+  retryFailedAfterHours: 0.9,
   noaaDays: 10,
   /** The Odds API: at most this many sports a day (one credit each), and stop when fewer credits than this remain. */
   oddsMaxSports: 3,
@@ -224,20 +225,24 @@ const runMetaculus: Run = async (key, opts) => {
 };
 
 const runCongress: Run = async (key, opts) => {
-  const since = new Date(Date.now() - 2 * 86_400_000);
-  const bills = await fetchBills(key, since, opts);
-  const day = etDay();
+  const now = new Date();
+  const all = await fetchBills(key, now, opts);
+  const since = iso(new Date(now.getTime() - 3 * 86_400_000));
+  const recent = all.filter((b) => b.actionDate !== null && b.actionDate >= since);
+  const newest = all.map((b) => b.actionDate ?? "").sort().pop() || null;
   const s = await saveForecast({
     source: "congress.bills",
-    subject: `updated:${day}`,
-    value: bills.length,
-    unit: "bills with an update in the last two days (first 100)",
-    detail: { bills: bills.slice(0, 60).map((b) => ({ ...b, page: billPage(b.id) })) },
+    subject: `acted:${etDay()}`,
+    value: recent.length,
+    unit: "bills of this Congress with an action in the last three days (among the 250 most recent)",
+    detail: { bills: recent.slice(0, 80).map((b) => ({ ...b, page: billPage(b.id) })) },
     url: "https://www.congress.gov/",
     sourceTime: null,
   });
-  return { read: bills.length, fresh: s.isNew ? 1 : 0, detail: { sample: bills.slice(0, 3).map((b) => `${b.id}: ${b.action.slice(0, 80)}`) } };
+  return { read: all.length, fresh: s.isNew ? 1 : 0, detail: { actedLast3Days: recent.length, newestAction: newest, sample: recent.slice(0, 3).map((b) => `${b.id}: ${b.action.slice(0, 80)}`) } };
 };
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 const runCourts: Run = async (key, opts) => {
   const since = new Date(Date.now() - 30 * 86_400_000);
@@ -298,7 +303,7 @@ const runYouTube: Run = async (key, opts) => {
     });
     if (x.isNew) fresh += 1;
   }
-  return { read: stats.length, fresh, detail: { marketsNamingYouTube: rows.length, videos: videos.size, channels: channels.size + handles.size, keyCheck } };
+  return { read: stats.length, fresh, detail: { marketsMentioningYouTube: rows.length, videos: videos.size, channels: channels.size + handles.size, keyCheck } };
 };
 
 const runOdds: Run = async (key, opts) => {
