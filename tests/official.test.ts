@@ -34,3 +34,13 @@ describe("official data, read as served (real replies, 2026-12-01)", () => {
     expect(parseNhc({ activeStorms: [] }, "2026-12-01").value).toBe(0);
   });
 });
+
+describe("attention (logged only)", () => {
+  it("reads Apple's chart in order and Google's trending searches", async () => {
+    const { parseAppleChart, parseTrends } = await import("@/sources/attention");
+    const c = parseAppleChart(JSON.parse(fx("apple-top-free.json")));
+    expect(c.entries[0]).toMatchObject({ rank: 1, name: "TikTok Pro - Events", developer: "TikTok Ltd." });
+    const t = parseTrends(fx("google-trends.xml"));
+    expect(t[0]).toEqual({ query: "who died today", approxTraffic: 5000 });
+  });
+});

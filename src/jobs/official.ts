@@ -1,7 +1,8 @@
-import { saveActual } from "@/lib/forecasts";
+import { saveActual, saveForecast } from "@/lib/forecasts";
 import { etDay } from "@/lib/time";
 import { runJob, type JobContext, type JobResult } from "@/jobs/runner";
 import { readOfficial } from "@/sources/official";
+import { APPLE_CHARTS, GOOGLE_TRENDS_RSS, fetchAppleChart, fetchTrends } from "@/sources/attention";
 
 // Official data, read straight from the source every few hours and logged
 // with the moment it was first seen (write-on-change). No calls come from
@@ -26,6 +27,43 @@ export async function officialJob(ctx: JobContext): Promise<JobResult> {
       sourceTime: new Date(`${r.day}T12:00:00Z`),
     });
     if (s.isNew) fresh += 1;
+  }
+  // Attention (logged only): Apple's App Store charts and Google's trending searches.
+  const day = etDay();
+  for (const which of ["top-free", "top-paid"] as const) {
+    try {
+      const c = await fetchAppleChart(which, { deadline: ctx.deadline - 3000, retries: 1 });
+      if (c.entries.length === 0) continue;
+      const s = await saveForecast({
+        source: "apple.charts",
+        subject: `${which}:${day}`,
+        value: c.entries.length,
+        unit: "apps on the US chart",
+        detail: { updated: c.updated, entries: c.entries },
+        url: APPLE_CHARTS[which],
+        sourceTime: c.updated ? new Date(c.updated) : null,
+      });
+      readings.push({ source: "apple.charts", subject: `${which}:${day}`, value: c.entries.length, unit: "", day, detail: {}, url: "" });
+      if (s.isNew) fresh += 1;
+    } catch (e) {
+      errors.push(`Apple ${which} chart: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  try {
+    const t = await fetchTrends({ deadline: ctx.deadline - 3000, retries: 1 });
+    const s = await saveForecast({
+      source: "google.trends",
+      subject: `trending:${day}`,
+      value: t.length,
+      unit: "trending searches in the US feed",
+      detail: { trends: t },
+      url: GOOGLE_TRENDS_RSS,
+      sourceTime: null,
+    });
+    readings.push({ source: "google.trends", subject: `trending:${day}`, value: t.length, unit: "", day, detail: {}, url: "" });
+    if (s.isNew) fresh += 1;
+  } catch (e) {
+    errors.push(`Google Trends: ${e instanceof Error ? e.message : String(e)}`);
   }
   await ctx.saveState({ lastRunAt: new Date().toISOString() });
   const bySource: Record<string, number> = {};
