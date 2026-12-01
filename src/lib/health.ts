@@ -44,6 +44,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   "data.nyfed": "New York Fed Staff Nowcast (GDP cross-check)",
   "data.mpt": "Atlanta Fed Market Probability Tracker (Fed rates, logged only)",
   "data.fred": "FRED released figures (needs FRED_API_KEY)",
+  "fees.kalshi": "Kalshi fee model against the fees on your real fills (daily)",
+  "fees.polyus": "Polymarket US fee model against real fills (not checkable: no fee on trade records)",
   ai: "AI model calls",
 };
 
@@ -121,6 +123,8 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "data.nyfed": 12 * 60,
   "data.mpt": 24 * 60,
   "data.fred": 12 * 60,
+  "fees.kalshi": 26 * 60,
+  "fees.polyus": 26 * 60,
 };
 
 export interface HealthView extends HealthRow {

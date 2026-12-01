@@ -35,6 +35,8 @@ export const KALSHI_FEE_RULES = {
   rateConfirmed: false,
   rateSource:
     "Implied by the worked example on docs.kalshi.com/getting_started/fee_rounding; not yet checked against Kalshi's fee schedule PDF",
+  /** When the source above was last read. The PDF refused automated reads again on this day (HTTP 429, from Vercel and elsewhere). */
+  checkedOn: "2026-12-01",
   /** Dollars. Direct members' balances move in steps of $0.0001. */
   balancePrecision: 0.0001,
   /** Series fee types whose taker fee follows the quadratic model. */
@@ -53,6 +55,7 @@ export const KALSHI_FEE_RULES = {
 export const POLYUS_FEE_RULES = {
   source: "docs.polymarket.us/fees (Standard Trading; Standard Fee Rules)",
   rounding: "banker's rounding to the cent of the order's cumulative exact fee",
+  checkedOn: "2026-12-01",
 } as const;
 
 /** The fee facts for one market at one moment, as published by the venue. */

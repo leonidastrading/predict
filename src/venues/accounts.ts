@@ -87,6 +87,8 @@ export interface AccountPosition {
 
 export interface AccountFill {
   id: string;
+  /** Kalshi only: the order the fill belongs to (fees round per order). */
+  orderId: string | null;
   at: Date | null;
   market: string;
   side: string;
@@ -167,6 +169,7 @@ export function parseKalshiPositions(r: { market_positions?: KalshiMarketPositio
 
 interface KalshiFill {
   fill_id: string;
+  order_id?: string;
   ticker: string;
   outcome_side?: "yes" | "no";
   side?: "yes" | "no";
@@ -184,6 +187,7 @@ export function parseKalshiFills(r: { fills?: KalshiFill[] }): AccountFill[] {
     const outcome = f.outcome_side ?? f.side ?? "";
     return {
       id: f.fill_id,
+      orderId: f.order_id ?? null,
       at: dateOf(f.created_time),
       market: f.ticker,
       side: outcome,
@@ -270,6 +274,7 @@ export function parsePolyusTrades(r: { activities?: PolyusActivity[] }): Account
       const state = (t.state ?? "").replace(/^TRADE_STATE_/, "").toLowerCase();
       return {
         id: t.id ?? "",
+        orderId: null,
         at: dateOf(t.createTime),
         market: t.marketSlug ?? "",
         side: "not given",
@@ -330,6 +335,15 @@ const empty = (venue: AccountView["venue"], missing: string[], error: string | n
   fills: [],
   notes: [],
 });
+
+/** The latest Kalshi fills, for the fee check. Null when the keys are not set. */
+export async function readKalshiFills(limit = 200, env: Env = process.env): Promise<AccountFill[] | null> {
+  const keyId = env.KALSHI_API_KEY_ID?.trim();
+  const pem = env.KALSHI_PRIVATE_KEY?.trim();
+  if (!keyId || !pem) return null;
+  const r = await kalshiGet<{ fills?: KalshiFill[] }>("/portfolio/fills", "limit=" + String(limit), keyId, kalshiKeyFrom(pem));
+  return parseKalshiFills(r);
+}
 
 export async function readKalshiAccount(env: Env = process.env): Promise<AccountView> {
   const missing = ["KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY"].filter((k) => !env[k]?.trim());
