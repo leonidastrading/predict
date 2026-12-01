@@ -39,6 +39,15 @@ export interface GetOptions {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function getJson<T = unknown>(url: string, opts: GetOptions = {}): Promise<T> {
+  return get(url, opts, "application/json", (res) => res.json() as Promise<T>);
+}
+
+/** The same read-only GET for sources that publish text (CSV, RSS, plain text). */
+export async function getText(url: string, opts: GetOptions = {}): Promise<string> {
+  return get(url, opts, "text/plain, text/csv, application/rss+xml, application/xml, text/xml, */*", (res) => res.text());
+}
+
+async function get<T>(url: string, opts: GetOptions, accept: string, read: (res: Response) => Promise<T>): Promise<T> {
   const retries = opts.retries ?? 3;
   let attempt = 0;
   for (;;) {
@@ -49,12 +58,12 @@ export async function getJson<T = unknown>(url: string, opts: GetOptions = {}): 
     try {
       const res = await fetch(url, {
         method: "GET",
-        headers: { accept: "application/json", "user-agent": "predict-paper-scout/0.1", ...opts.headers },
+        headers: { accept, "user-agent": "predict-paper-scout/0.1", ...opts.headers },
         signal: ctrl.signal,
         cache: "no-store",
       });
       status = res.status;
-      if (res.ok) return (await res.json()) as T;
+      if (res.ok) return await read(res);
       const body = await res.text().catch(() => "");
       const retryable = res.status === 429 || res.status >= 500;
       if (!retryable || attempt >= retries) throw new HttpError(res.status, url, body);

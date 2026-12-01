@@ -15,6 +15,8 @@ const { FINAL_PROMPT_VERSION, FinalSchema, TRIAGE_PROMPT_VERSION, TriageSchema, 
   await import("@/desks/gap/prompts");
 const { activePairs, finalQueue, listPairs, queueCounts, refreshCandidates, runFinal, runTriage } = await import("@/desks/gap/pairs");
 const { PAIR_RULES, quotedRoom } = await import("@/desks/gap/rules");
+const { canInherit, labelsAgree, maskWith, normaliseLabel, sameWording } = await import("@/desks/gap/family");
+import type { FamilyMarket } from "@/desks/gap/family";
 const { saveSnapshots } = await import("@/lib/store");
 const { assessPair, eventOverrideAt, writeGapCalls } = await import("@/desks/gap/scan");
 const { pairsJob } = await import("@/jobs/gap");
@@ -165,7 +167,7 @@ describe("the match gate", () => {
     const m = rulesManifest();
     expect(Object.keys(m.prompts)).toEqual(expect.arrayContaining(["gap.triage", "gap.final"]));
     expect(TRIAGE_PROMPT_VERSION).toMatch(/^gap\.triage\.v1#[0-9a-f]{8}$/);
-    expect(FINAL_PROMPT_VERSION).toMatch(/^gap\.final\.v1#[0-9a-f]{8}$/);
+    expect(FINAL_PROMPT_VERSION).toMatch(/^gap\.final\.v2#[0-9a-f]{8}$/);
     expect(TriageSchema.safeParse({ candidates: [{ number: 1, verdict: "plausible", reason: "x" }] }).success).toBe(true);
     expect(FinalSchema.safeParse(finalAnswer()).success).toBe(true);
   });
@@ -384,6 +386,177 @@ describe("which pairs the careful check is asked about first", () => {
     fakeAi(() => ({ parsed: finalAnswer({ verdict: "near_miss", same_outcome: false }) }));
     expect((await runFinal(() => true)).decided).toBe(3);
     expect((await queueCounts()).final).toBe(0);
+  });
+});
+
+describe("one careful check for a whole ladder or list", () => {
+  const fm = (marketId: string, family: string, label: string, texts: string[], fixed = "2026-12-07|x", openTime: string | null = null): FamilyMarket => ({
+    marketId, family, label, texts, openTime, fixed,
+  });
+
+  it("reads labels the same way whatever the spelling", () => {
+    expect(normaliseLabel("Above $3.4400")).toBe("above 3.44");
+    expect(normaliseLabel("Above 3.4400")).toBe("above 3.44");
+    expect(normaliseLabel("Above -0.1%")).toBe("above -0.1");
+    expect(normaliseLabel("Zohran Mamdani")).toBe("zohran mamdani");
+    expect(normaliseLabel("At least 70M")).not.toBe(normaliseLabel("At least 60 million"));
+    expect(maskWith("be above $3.44 on Dec 7? Above 3.4400. Not 13.44 or 3.445.", "Above 3.4400")).toBe("be above § on Dec 7? §. Not 13.44 or 3.445.");
+    expect(maskWith("more than 1,800,000 people", "At least 1800000")).toBe("more than § people");
+  });
+
+  it("accepts siblings only when nothing but the outcome differs", () => {
+    const a = fm("K1", "EV", "Above 3.0%", ["Will the unemployment rate (U-3) be above 3.0%?", "Above 3.0%", "If the rate (U-3) is above 3.0%, Yes."]);
+    const b = fm("K2", "EV", "Above 3.5%", ["Will the unemployment rate (U-3) be above 3.5%?", "Above 3.5%", "If the rate (U-3) is above 3.5%, Yes."]);
+    // The 3 in "U-3" is not mistaken for a difference.
+    expect(sameWording(a, b)).toBe(true);
+    // A real difference in the rules is.
+    expect(sameWording(a, { ...b, texts: [b.texts[0]!, b.texts[1]!, "If the rate (U-6) is above 3.5%, Yes."] })).toBe(false);
+    expect(sameWording(a, { ...b, texts: [b.texts[0]!, b.texts[1]!, "If the revised rate (U-3) is above 3.5%, Yes."] })).toBe(false);
+    // So is a different deadline or source, another event, or a missing label.
+    expect(sameWording(a, { ...b, fixed: "2027-01-08|x" })).toBe(false);
+    expect(sameWording(a, { ...b, family: "EV2" })).toBe(false);
+    expect(sameWording(a, { ...b, label: "" })).toBe(false);
+    // The opening time matters only when the rules lean on it.
+    expect(sameWording({ ...a, openTime: "2026-01-01" }, { ...b, openTime: "2026-06-01" })).toBe(true);
+    const issued = (m: FamilyMarket, open: string) => ({ ...m, openTime: open, texts: [...m.texts, "Only reports after the market is issued count."] });
+    expect(sameWording(issued(a, "2026-01-01"), issued(b, "2026-06-01"))).toBe(false);
+    expect(sameWording(issued(a, "2026-01-01"), issued(b, "2026-01-01"))).toBe(true);
+  });
+
+  it("needs the outcome to read the same on both venues, for the checked pair and for the sibling", () => {
+    const k = (id: string, label: string) => fm(id, "EV", label, [`Gas ${label}?`]);
+    const p = (id: string, label: string) => fm(id, "Gas this week", label, [`Gas this week: ${label}`]);
+    const parent = { kalshi: k("K1", "Above 3.4400"), polyus: p("P1", "Above $3.4400") };
+    expect(labelsAgree(parent.kalshi, parent.polyus)).toBe(true);
+    expect(canInherit(parent, { kalshi: k("K2", "Above 3.4600"), polyus: p("P2", "Above $3.4600") })).toBe(true);
+    // Mismatched rungs, and a pair with itself, are refused.
+    expect(canInherit(parent, { kalshi: k("K2", "Above 3.4600"), polyus: p("P3", "Above $3.4800") })).toBe(false);
+    expect(canInherit(parent, parent)).toBe(false);
+    // If the checked pair's own labels did not read the same, nothing is taken from it.
+    expect(canInherit({ kalshi: k("K1", "Above 95"), polyus: p("P1", "95+") }, { kalshi: k("K2", "Above 96"), polyus: p("P2", "Above 96") })).toBe(false);
+  });
+
+  // A three-rung gas-price ladder on both venues, plus one rung worded differently.
+  const kGas = (rung: string, rules?: string): CatalogueRecord => ({
+    ...market("kalshi", `KXGAS-26DEC07-${rung}`, `Will average gas prices be above $${rung}?`, `Above ${rung}`,
+      rules ?? `If the AAA national average price of regular gas on Dec 7, 2026 is above $${rung}, then the market resolves to Yes.`, inDays(6)),
+    eventId: "KXGAS-26DEC07",
+  });
+  const pGas = (rung: string): CatalogueRecord => ({
+    ...market("polyus", `gas-week-2026-12-07-gt${rung.replace(".", "pt")}`, `US Gas Prices This Week: Above $${rung}`, null,
+      `Resolves Yes if AAA's national average for regular gas on December 7, 2026 is above $${rung}.`, inDays(6)),
+    raw: { question: "US Gas Prices This Week", title: `Above $${rung}` },
+  });
+  const rungs = ["3.4200", "3.4400", "3.4600"];
+  const seedGas = async () => {
+    await saveCatalogue([...rungs.map((r) => kGas(r)), ...rungs.map(pGas)], policy);
+    await saveCatalogue([kGas("3.4800", "If the EIA weekly price of regular gas is above $3.4800, then the market resolves to Yes."), pGas("3.4800")], policy);
+    // Queue each rung against its own counterpart, as the text search would.
+    for (const r of [...rungs, "3.4800"]) {
+      await getPool().query(
+        `INSERT INTO pair_queue (kalshi_market_id, polyus_market_id, kalshi_text_hash, polyus_text_hash, stage, score)
+         SELECT k.market_id, p.market_id, md5('x'), md5('x'), 'final', 0.9 FROM markets k, markets p
+         WHERE k.market_id = $1 AND p.market_id = $2`,
+        [kGas(r).marketId, pGas(r).marketId],
+      );
+    }
+    // Give the queued rows the real text hashes.
+    await refreshCandidates();
+    await getPool().query(
+      `UPDATE pair_queue pq SET stage = 'final',
+         kalshi_text_hash = (SELECT md5(concat_ws('|', coalesce(v.title,'-'), coalesce(v.subtitle,'-'), coalesce(v.rules_primary,'-'), coalesce(v.rules_secondary,'-'), coalesce(v.settlement_sources::text,'-'), coalesce(v.close_time::text,'-'), coalesce(v.expected_resolve_time::text,'-'), coalesce(v.latest_resolve_time::text,'-'))) FROM markets m JOIN market_versions v ON v.id = m.latest_version_id WHERE m.venue = 'kalshi' AND m.market_id = pq.kalshi_market_id),
+         polyus_text_hash = (SELECT md5(concat_ws('|', coalesce(v.title,'-'), coalesce(v.subtitle,'-'), coalesce(v.rules_primary,'-'), coalesce(v.rules_secondary,'-'), coalesce(v.settlement_sources::text,'-'), coalesce(v.close_time::text,'-'), coalesce(v.expected_resolve_time::text,'-'), coalesce(v.latest_resolve_time::text,'-'))) FROM markets m JOIN market_versions v ON v.id = m.latest_version_id WHERE m.venue = 'polyus' AND m.market_id = pq.polyus_market_id)`,
+    );
+    await getPool().query("DELETE FROM pair_queue pq WHERE split_part(pq.kalshi_market_id, '-', 3) <> replace(split_part(pq.polyus_market_id, 'gt', 2), 'pt', '.')");
+  };
+
+  it("asks the AI once for a ladder and gives the rest the same answer, each with its reason", async () => {
+    await seedGas();
+    expect((await queueCounts()).final).toBe(4);
+    const seen = fakeAi(() => ({ parsed: finalAnswer({ summary: "Both ask whether AAA's national average is above the same price on the same day." }) }));
+    const out = await runFinal(() => true);
+    // One question for the three rungs that read alike, one for the rung with different rules.
+    expect(seen).toHaveLength(2);
+    expect(out).toMatchObject({ asked: 2, decided: 4, matches: 4, reused: 2 });
+    const pairs = await activePairs();
+    expect(pairs).toHaveLength(4);
+    const copied = pairs.filter((x) => x.inheritedFrom !== null);
+    expect(copied).toHaveLength(2);
+    for (const c of copied) {
+      const parent = pairs.find((x) => x.decisionId === c.inheritedFrom)!;
+      expect(parent.inheritedFrom).toBeNull();
+      expect(c.summary).toContain(`match check number ${parent.decisionId}`);
+      expect(c.summary).toContain(c.kalshiMarketId.endsWith("3.4200") ? '"Above 3.4200"' : c.kalshiMarketId.endsWith("3.4400") ? '"Above 3.4400"' : '"Above 3.4600"');
+      expect(c).toMatchObject({ verdict: "match", polarity: "same", sameOutcome: true, sameRules: true, sameDeadline: true, promptVersion: FINAL_PROMPT_VERSION });
+    }
+    // The rung with different rules was asked about on its own.
+    expect(pairs.find((x) => x.kalshiMarketId.endsWith("3.4800"))!.inheritedFrom).toBeNull();
+  });
+
+  it("brings a sibling the first pass ruled out into line with a confirmed match, but only when the wording is the same", async () => {
+    await seedGas();
+    // The cheap first pass wrongly ruled out the 3.4600 rung earlier.
+    const [row] = await q<{ kalshi_market_id: string; polyus_market_id: string; kalshi_text_hash: string; polyus_text_hash: string }>(
+      "SELECT * FROM pair_queue WHERE kalshi_market_id LIKE '%3.4600'",
+    );
+    await getPool().query(
+      `INSERT INTO pair_decisions (kalshi_market_id, polyus_market_id, kalshi_version_id, polyus_version_id, kalshi_text_hash,
+         polyus_text_hash, stage, verdict, summary, ai_model, prompt_version, rules_version)
+       SELECT $1, $2, k.latest_version_id, p.latest_version_id, $3, $4, 'triage', 'near_miss', 'Different source.', 'claude-haiku-5-5', $5, 'x'
+       FROM markets k, markets p WHERE k.market_id = $1 AND p.market_id = $2`,
+      [row!.kalshi_market_id, row!.polyus_market_id, row!.kalshi_text_hash, row!.polyus_text_hash, TRIAGE_PROMPT_VERSION],
+    );
+    await getPool().query("DELETE FROM pair_queue WHERE kalshi_market_id LIKE '%3.4600'");
+    const seen = fakeAi(() => ({ parsed: finalAnswer() }));
+    await runFinal(() => true);
+    expect(seen).toHaveLength(2);
+    const active = await activePairs();
+    expect(active.map((x) => x.kalshiMarketId).sort()).toEqual(["3.4200", "3.4400", "3.4600", "3.4800"].map((r) => `KXGAS-26DEC07-${r}`));
+    expect(active.find((x) => x.kalshiMarketId.endsWith("3.4600"))!.inheritedFrom).not.toBeNull();
+  });
+
+  it("gives siblings a near-miss too when the checked pair fails, and never copies a copy", async () => {
+    await seedGas();
+    fakeAi(() => ({ parsed: finalAnswer({ same_deadline: false, same_deadline_why: "Different days.", verdict: "near_miss", summary: "The two use different days." }) }));
+    const out = await runFinal(() => true);
+    expect(out).toMatchObject({ asked: 2, decided: 4, matches: 0, nearMisses: 4, reused: 2 });
+    expect(await activePairs()).toHaveLength(0);
+    const near = await listPairs("near_miss");
+    expect(near.filter((n) => n.inheritedFrom !== null)).toHaveLength(2);
+    // Every copy points at a decision the AI itself made.
+    const parents = await q<{ n: string }>(
+      "SELECT count(*)::text AS n FROM pair_decisions c JOIN pair_decisions p ON p.id = c.inherited_from WHERE p.inherited_from IS NOT NULL",
+    );
+    expect(parents[0]!.n).toBe("0");
+  });
+
+  it("stops acting on matches made under an earlier careful-check prompt and queues them again", async () => {
+    await seedGas();
+    fakeAi(() => ({ parsed: finalAnswer() }));
+    await runFinal(() => true);
+    expect(await activePairs()).toHaveLength(4);
+    // Pretend those matches were made under an older prompt (a fresh table, since decisions cannot be edited).
+    const old = await q<Record<string, unknown>>("SELECT * FROM pair_decisions ORDER BY id");
+    await getPool().query("TRUNCATE pair_decisions RESTART IDENTITY CASCADE");
+    for (const d of old) {
+      await getPool().query(
+        `INSERT INTO pair_decisions (kalshi_market_id, polyus_market_id, kalshi_version_id, polyus_version_id, kalshi_text_hash,
+           polyus_text_hash, stage, verdict, polarity, same_outcome, same_rules, same_deadline, summary, ai_model, prompt_version, rules_version)
+         VALUES ($1,$2,$3,$4,$5,$6,'final','match','same',true,true,true,'old','claude-opus-5-5','gap.final.v1#00000000','x')`,
+        [d.kalshi_market_id, d.polyus_market_id, d.kalshi_version_id, d.polyus_version_id, d.kalshi_text_hash, d.polyus_text_hash],
+      );
+    }
+    expect(await activePairs()).toHaveLength(0);
+    expect(await listPairs("match")).toHaveLength(4);
+    // The text search finds them again and sends them straight back to the careful check.
+    await getPool().query(
+      `INSERT INTO pair_queue (kalshi_market_id, polyus_market_id, kalshi_text_hash, polyus_text_hash, stage, score, triage_note)
+       SELECT kalshi_market_id, polyus_market_id, kalshi_text_hash, polyus_text_hash, 'final', 0.9, 'checking again' FROM pair_decisions`,
+    );
+    const seen = fakeAi(() => ({ parsed: finalAnswer() }));
+    await runFinal(() => true);
+    expect(seen).toHaveLength(2);
+    expect(await activePairs()).toHaveLength(4);
   });
 });
 

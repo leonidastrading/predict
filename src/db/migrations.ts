@@ -410,4 +410,14 @@ CREATE TRIGGER event_fee_changes_append_only BEFORE UPDATE OR DELETE ON event_fe
   FOR EACH ROW EXECUTE FUNCTION forbid_change();
 `,
   },
+  {
+    version: 5,
+    name: "pair-families",
+    sql: `
+-- A pair decision copied from another pair of the same two events whose rules
+-- read word for word the same apart from the outcome named (one rung of a
+-- price ladder, one candidate of a list). Points at the decision the AI made.
+ALTER TABLE pair_decisions ADD COLUMN inherited_from bigint REFERENCES pair_decisions(id);
+`,
+  },
 ];

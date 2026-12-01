@@ -36,16 +36,22 @@ export async function pairsJob(ctx: JobContext): Promise<JobResult> {
     cost += triage.costUsd;
     errors += triage.errors;
     processed += triage.decided + triage.passedOn;
-    if (triage.asked) notes.push(`first pass: ${triage.asked} market(s) asked, ${triage.passedOn} pair(s) passed on, ${triage.decided} ruled out`);
+    if (triage.asked) notes.push(`first pass: ${triage.asked} market(s) asked, ${triage.passedOn} pair(s) passed on, ${triage.decided - triage.reused} ruled out`);
     stopped = triage.stoppedMessage;
     stoppedKind = triage.stopped;
     if (!triage.stopped) {
       const fin = await runFinal(() => ctx.hasTime(80_000));
       cost += fin.costUsd;
       errors += fin.errors;
-      matches = fin.matches;
+      matches = fin.matches + triage.matches;
       processed += fin.decided;
-      if (fin.asked) notes.push(`careful check: ${fin.decided} decided, ${fin.matches} match(es), ${fin.nearMisses} near-miss(es)`);
+      const reused = triage.reused + fin.reused;
+      if (fin.asked || reused) {
+        notes.push(
+          `careful check: ${fin.asked} asked, ${fin.decided + triage.reused} decided (${reused} from a checked sibling with the same wording), ` +
+            `${fin.matches + triage.matches} match(es), ${fin.nearMisses} near-miss(es)`,
+        );
+      }
       stopped = fin.stoppedMessage;
       stoppedKind = fin.stopped;
     }

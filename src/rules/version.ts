@@ -9,6 +9,7 @@
 
 import { contentHash } from "@/lib/hash";
 import { CANDIDATE_RULES } from "@/desks/gap/candidates";
+import { FAMILY_RULES } from "@/desks/gap/family";
 import { AI_CALL_RULES, PROMPT_FINGERPRINTS } from "@/desks/gap/prompts";
 import { PAIR_RULES } from "@/desks/gap/rules";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
@@ -30,6 +31,7 @@ export function rulesManifest() {
         arithmetic: GAP_RULES,
         candidates: CANDIDATE_RULES,
         queue: PAIR_RULES,
+        families: FAMILY_RULES,
         aiCalls: AI_CALL_RULES,
       },
     },

@@ -31,13 +31,14 @@ For each market you get the title, the exact resolution rules (verbatim from the
 Check three things. Explain each in one or two plain sentences that point to the rules text.
 
 1. Same outcome. YES on Kalshi must pay in exactly the same situations as YES on Polymarket US (polarity "same"), or in exactly the opposite situations (polarity "inverted": Kalshi YES pays exactly when Polymarket US NO pays). Watch for different thresholds or ranges, including boundary differences such as "95 or above" against "above 95"; different named people, teams, cities or assets; and a market that is one outcome of a multi-way question on one exchange but a plain yes/no question on the other. If you cannot tell which way the two line up, the polarity is "unclear".
+   Judge what counts as YES, not how likely the difference is to matter. If one market counts a situation the other does not, the outcomes are different and this check fails, even when you think that situation is unlikely. Examples: one counts a run for any party's nomination and the other only one party's; one counts the whole year and the other only the time after the market opened; one counts an announcement and the other only the event itself.
 
 2. Same resolution source and rules. They must settle on the same underlying fact, taken from the same source or from sources that cannot realistically disagree, such as the same official release. Different data providers, different measurement times, first-reported against revised figures, or different handling of an event that is postponed, cancelled or disputed are differences. A difference matters when a realistic situation exists in which the two markets would settle differently. Wording differences that could not change the result do not matter.
 
-3. Same deadline. They must cover the same period and settle on the same event or cut-off. Close times a few days apart are fine when both wait for the same event. A different cut-off date for the thing being measured is not.
+3. Same deadline. They must cover the same period and settle on the same event or cut-off. Close times a few days apart are fine when both wait for the same event. A different cut-off date for the thing being measured is not. Cut-offs a few hours apart on the same calendar day pass this check; mention them under residual_risk.
 
 Then give:
-- residual_risk: anything that could still make the two settle differently even if you call it a match, for example an early-close clause on one side or a "settle at fair price" clause. Write "None found." if there is nothing.
+- residual_risk: anything that could still make the two settle differently even if you call it a match, for example an early-close clause on one side, a "settle at fair price" clause, or different handling of a late or missing publication. This is for how the markets are run, not for what counts as YES: a difference in what counts as YES fails check 1 and is never only a residual risk. Write "None found." if there is nothing.
 - verdict: "match" only if all three checks pass and the polarity is clear. "near_miss" if they are about the same subject but fail a check, or you cannot confirm a check from the text. "different" if they are different questions.
 - summary: one or two plain sentences a non-expert can read, saying why they match or why they do not.
 
@@ -72,7 +73,7 @@ export type FinalAnswer = z.infer<typeof FinalSchema>;
 const schemaText = (s: z.ZodType) => JSON.stringify(z.toJSONSchema(s));
 
 export const TRIAGE_PROMPT_VERSION = `gap.triage.v1#${contentHash(TRIAGE_SYSTEM + schemaText(TriageSchema)).slice(0, 8)}`;
-export const FINAL_PROMPT_VERSION = `gap.final.v1#${contentHash(FINAL_SYSTEM + schemaText(FinalSchema)).slice(0, 8)}`;
+export const FINAL_PROMPT_VERSION = `gap.final.v2#${contentHash(FINAL_SYSTEM + schemaText(FinalSchema)).slice(0, 8)}`;
 
 /** Everything about the two prompts that shapes a decision: text plus answer shape. */
 export const PROMPT_FINGERPRINTS = {
