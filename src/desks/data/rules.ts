@@ -30,6 +30,8 @@ export const DATA_RULES = {
     "atlantafed.mpt": 720,
     // Released figures (first releases) from FRED, once FRED_API_KEY is set in Vercel.
     "fred.releases": 360,
+    // ALFRED first releases of the inflation figures, for the nowcast's track record.
+    "alfred.inflation": 720,
   },
   /** A source whose last read failed is tried again after this many minutes (or its usual interval, if shorter). */
   retryFailedAfterMinutes: 30,

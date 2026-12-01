@@ -116,7 +116,22 @@ export function parseFred(j: { observations?: { date: string; value: string; rea
 }
 
 /** First releases of a series, newest first. The key goes in the query string, so this URL is never logged. */
-export async function fetchFredFirstReleases(seriesId: string, opts: GetOptions, env: Env = process.env, limit = 24): Promise<FredObs[]> {
-  const url = `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json&output_type=4&realtime_start=1776-07-04&realtime_end=9999-12-31&sort_order=desc&limit=${limit}`;
+export async function fetchFredFirstReleases(
+  seriesId: string,
+  opts: GetOptions,
+  env: Env = process.env,
+  limit = 24,
+  /** FRED "units": lin (levels), pch (percent change from the period before), pc1 (from a year before). */
+  units: "lin" | "pch" | "pc1" = "lin",
+): Promise<FredObs[]> {
+  const url = `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json&output_type=4&realtime_start=1776-07-04&realtime_end=9999-12-31&units=${units}&sort_order=desc&limit=${limit}`;
   return parseFred(await getJson(url, opts));
 }
+
+/**
+ * ALFRED first releases of the inflation figures the Cleveland Fed nowcasts,
+ * as percent changes (FRED computes the change within each vintage), so a
+ * nowcast's misses are measured against what was first published, not
+ * against later revisions.
+ */
+export const FIRST_RELEASE_SERIES = { cpi: "CPIAUCSL", corecpi: "CPILFESL", pce: "PCEPI", corepce: "PCEPILFE" } as const;

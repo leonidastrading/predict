@@ -436,6 +436,7 @@ describe("the data and forecasts desk", () => {
       "nyfed.nowcast": { triedAt: Date.now(), okAt: Date.now() },
       "atlantafed.mpt": { triedAt: Date.now(), okAt: Date.now() },
       "fred.releases": { triedAt: Date.now(), okAt: Date.now() },
+      "alfred.inflation": { triedAt: Date.now(), okAt: Date.now() },
     };
     // Nothing is due, so nothing is read (and no network is touched).
     expect(await readSources(state, [], {})).toEqual([]);
@@ -486,6 +487,26 @@ describe("the data and forecasts desk", () => {
     expect(m.desks.data.gates.minEdgePerContract).toBe(DATA_RULES.minEdgePerContract);
     expect(m.desks.data.kalshiSeries.KXCPI).toBe("us.cpi.mom");
     expect(m.desks.baselines.rules.sampleSize).toBe(BASE_RULES.sampleSize);
+  });
+});
+
+describe("first releases (ALFRED vintages) in the nowcast's track record", () => {
+  it("replaces each published figure with its first release and vintage day, and counts fallbacks", async () => {
+    const { withFirstReleases, errorSample } = await import("@/sources/clevelandfed");
+    const month = (m: string, actual: number, day: string) => ({
+      month: m,
+      updated: null,
+      nowcast: { cpi: [{ day: "2026-09-01", value: 0.2 }], corecpi: [], pce: [], corepce: [] },
+      actual: { cpi: { day, value: actual }, corecpi: null, pce: null, corepce: null },
+    });
+    const months = [month("2026-08", 0.35, "2026-09-11"), month("2026-09", 0.25, "2026-10-15")];
+    const fr = withFirstReleases(months as never, (measure, m) => (measure === "cpi" && m === "2026-08" ? { day: "2026-09-10", value: 0.4 } : null));
+    expect(fr.replaced).toBe(1);
+    expect(fr.fellBack).toBe(1);
+    expect(fr.months[0]!.actual.cpi).toEqual({ day: "2026-09-10", value: 0.4 });
+    expect(fr.months[1]!.actual.cpi).toEqual({ day: "2026-10-15", value: 0.25 });
+    // The miss is measured against the first release (0.4 - 0.2), not the later figure.
+    expect(errorSample(fr.months, "cpi", 5)[0]).toBeCloseTo(0.2, 6);
   });
 });
 

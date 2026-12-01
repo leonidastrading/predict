@@ -1,6 +1,6 @@
 import { q } from "@/lib/db";
 import { saveActual, latestForecast, saveForecast, type ForecastRow } from "@/lib/forecasts";
-import { errorText } from "@/lib/health";
+import { errorText, logFallback } from "@/lib/health";
 import { OutOfTime, type GetOptions } from "@/lib/http";
 import { pct } from "@/lib/num";
 import { etDay } from "@/lib/time";
@@ -9,9 +9,9 @@ import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type 
 import { termsFor, type MarketTerms, type TermsMarket } from "@/desks/data/terms";
 import { callCandidates, type SideChoice } from "@/desks/single";
 import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
-import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, type Change, type NowcastMonth } from "@/sources/clevelandfed";
+import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, withFirstReleases, type Change, type NowcastMonth } from "@/sources/clevelandfed";
 import { GDPNOW_PAGE, fetchGdpNow } from "@/sources/gdpnow";
-import { FRED_KEY, FRED_SERIES, fetchFredFirstReleases } from "@/sources/apis";
+import { FIRST_RELEASE_SERIES, FRED_KEY, FRED_SERIES, fetchFredFirstReleases } from "@/sources/apis";
 import { MPT_PAGE, NYFED_PAGE, fetchGdpNowHistory, fetchMpt, fetchNyFed, gdpNowErrorsByDays } from "@/sources/fedfiles";
 import type { Snapshot } from "@/venues/types";
 
@@ -30,6 +30,7 @@ export const SOURCE_HEALTH: Record<SourceName, string> = {
   "nyfed.nowcast": "data.nyfed",
   "atlantafed.mpt": "data.mpt",
   "fred.releases": "data.fred",
+  "alfred.inflation": "data.fred",
 };
 
 export interface DataMarket {
@@ -112,14 +113,78 @@ async function readCleveland(opts: GetOptions, markets: DataMarket[]): Promise<s
   const today = etDay();
   let stored = 0;
   let fresh = 0;
+  const first = await firstReleases();
+  let replaced = 0;
+  let fellBack = 0;
+  const diffs: number[] = [];
   for (const change of ["mom", "yoy"] as const) {
-    const months = await fetchNowcastFile(change, opts);
+    // The nowcast's misses are measured against first releases (ALFRED vintages), not revised figures.
+    const fr = withFirstReleases(await fetchNowcastFile(change, opts), (measure, month) => first.get(`${measure}|${change}|${month}`) ?? null);
+    replaced += fr.replaced;
+    fellBack += fr.fellBack;
+    diffs.push(...fr.diffs);
+    const months = fr.months;
     for (const f of clevelandForecasts(change, months, releaseDays, today)) {
       stored += 1;
       if ((await saveForecast(f)).isNew) fresh += 1;
     }
   }
-  return `${stored} nowcast(s) read, ${fresh} new or changed`;
+  if (fellBack > 0) {
+    await logFallback(
+      "data.clevelandfed",
+      `${fellBack} published figure(s) had no first release on file; the nowcast file's own figure was used for those`,
+    );
+  }
+  const sorted = [...diffs].sort((a, b) => a - b);
+  const gap = sorted.length ? `; first release vs the file's figure: median gap ${sorted[Math.floor(sorted.length / 2)]}, largest ${sorted[sorted.length - 1]} points` : "";
+  return `${stored} nowcast(s) read, ${fresh} new or changed; track record against ${replaced} first release(s), ${fellBack} fallback(s)${gap}`;
+}
+
+/** First releases on file: "measure|mom|2026-10" -> the value and the vintage day it was first published. */
+async function firstReleases(): Promise<Map<string, { day: string; value: number }>> {
+  const rows = await q<{ subject: string; value: string; detail: { vintageDate?: string } }>(
+    `SELECT DISTINCT ON (subject) subject, value::text, detail FROM actuals WHERE source = 'alfred' ORDER BY subject, id DESC`,
+  );
+  const bySeries = new Map<string, string>(Object.entries(FIRST_RELEASE_SERIES).map(([m, id]) => [id, m]));
+  const out = new Map<string, { day: string; value: number }>();
+  for (const r of rows) {
+    const [series, units, date] = r.subject.split(":");
+    const measure = bySeries.get(series ?? "");
+    const change = units === "pch" ? "mom" : units === "pc1" ? "yoy" : null;
+    if (!measure || !change || !date || !r.detail.vintageDate) continue;
+    out.set(`${measure}|${change}|${date.slice(0, 7)}`, { day: r.detail.vintageDate, value: Number(r.value) });
+  }
+  return out;
+}
+
+/**
+ * ALFRED: the first release of each inflation figure as a percent change,
+ * with its vintage date, logged as an actual. FRED_API_KEY is needed.
+ */
+async function readFirstReleases(opts: GetOptions): Promise<string> {
+  if (!process.env[FRED_KEY]?.trim()) throw new Error(`waiting for ${FRED_KEY} to be set in Vercel`);
+  let fresh = 0;
+  let read = 0;
+  for (const [measure, id] of Object.entries(FIRST_RELEASE_SERIES)) {
+    for (const units of ["pch", "pc1"] as const) {
+      const obs = await fetchFredFirstReleases(id, opts, process.env, 120, units);
+      read += obs.length;
+      for (const o of obs) {
+        if (o.value === null) continue;
+        const r = await saveActual({
+          source: "alfred",
+          subject: `${id}:${units}:${o.date}`,
+          value: Math.round(o.value * 1e4) / 1e4,
+          unit: units === "pch" ? `${measure}, percent change over the month, first release` : `${measure}, percent change over twelve months, first release`,
+          detail: { vintageDate: o.realtimeStart, release: "initial" },
+          url: `https://alfred.stlouisfed.org/series?seid=${id}`,
+          sourceTime: new Date(`${o.realtimeStart}T12:00:00Z`),
+        });
+        if (r.isNew) fresh += 1;
+      }
+    }
+  }
+  return `${read} first release(s) read, ${fresh} new`;
 }
 
 async function readChicago(opts: GetOptions): Promise<string> {
@@ -265,6 +330,7 @@ export async function readSources(
     "nyfed.nowcast": () => readNyFed(opts),
     "atlantafed.mpt": () => readMpt(opts),
     "fred.releases": () => readFred(opts),
+    "alfred.inflation": () => readFirstReleases(opts),
   };
   const out: SourceRead[] = [];
   for (const source of Object.keys(readers) as SourceName[]) {
@@ -403,6 +469,7 @@ const SOURCE_TITLE: Record<SourceName, { name: string; url: string }> = {
   "nyfed.nowcast": { name: "New York Fed Staff Nowcast", url: NYFED_PAGE },
   "atlantafed.mpt": { name: "Atlanta Fed Market Probability Tracker", url: MPT_PAGE },
   "fred.releases": { name: "FRED, St. Louis Fed", url: "https://fred.stlouisfed.org/" },
+  "alfred.inflation": { name: "ALFRED first releases, St. Louis Fed", url: "https://alfred.stlouisfed.org/" },
 };
 
 export interface ScanOutcome {

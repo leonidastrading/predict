@@ -163,3 +163,31 @@ export function errorSample(months: NowcastMonth[], measure: Measure, daysBefore
 export async function fetchNowcastFile(change: Change, opts: GetOptions): Promise<NowcastMonth[]> {
   return parseNowcastFile(await getJson<unknown>(CLEVELAND_FILES[change], { timeoutMs: 25_000, retries: 1, ...opts }));
 }
+
+/**
+ * Replace each month's published figure with its first release (value and
+ * the vintage day it came out), where one is on file. Returns how many were
+ * replaced and how many months fell back to the file's own figure.
+ */
+export function withFirstReleases(
+  months: NowcastMonth[],
+  firstRelease: (measure: Measure, month: string) => DayValue | null,
+): { months: NowcastMonth[]; replaced: number; fellBack: number; diffs: number[] } {
+  let replaced = 0;
+  let fellBack = 0;
+  const diffs: number[] = [];
+  const out = months.map((m) => {
+    const actual = { ...m.actual };
+    for (const measure of MEASURES) {
+      if (!actual[measure]) continue;
+      const fr = firstRelease(measure, m.month);
+      if (fr) {
+        diffs.push(Math.round(Math.abs(fr.value - actual[measure]!.value) * 1e4) / 1e4);
+        actual[measure] = fr;
+        replaced += 1;
+      } else fellBack += 1;
+    }
+    return { ...m, actual };
+  });
+  return { months: out, replaced, fellBack, diffs };
+}
