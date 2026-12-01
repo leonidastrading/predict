@@ -5,11 +5,27 @@ import { migrations } from "@/db/migrations";
 // with the standard pg driver over TCP.
 let pool: Pool | null = null;
 
+/**
+ * Ask for full certificate verification by name. The provider's URL says
+ * "sslmode=require", which the driver treats as full verification today but
+ * will weaken in its next major version. Being explicit keeps it strict.
+ */
+export function strictSslUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.set("sslmode", "verify-full");
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 export function getPool(): Pool {
   if (!pool) {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error("DATABASE_URL is not set");
-    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+    const raw = process.env.DATABASE_URL;
+    if (!raw) throw new Error("DATABASE_URL is not set");
+    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(raw);
+    const url = local ? raw : strictSslUrl(raw);
     pool = new Pool({
       connectionString: url,
       max: 3,

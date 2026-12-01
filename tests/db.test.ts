@@ -154,6 +154,21 @@ describe("jobs and health", () => {
   });
 });
 
+describe("database connection", () => {
+  it("asks for full certificate verification and keeps the rest of the URL", async () => {
+    const { strictSslUrl } = await import("@/lib/db");
+    const out = strictSslUrl("postgresql://user:p%40ss@ep-x.aws.neon.tech/db?sslmode=require&channel_binding=require");
+    const u = new URL(out);
+    expect(u.searchParams.get("sslmode")).toBe("verify-full");
+    expect(u.searchParams.get("channel_binding")).toBe("require");
+    expect(u.hostname).toBe("ep-x.aws.neon.tech");
+    expect(u.username).toBe("user");
+    expect(u.password).toBe("p%40ss");
+    expect(u.pathname).toBe("/db");
+    expect(new URL(strictSslUrl("postgresql://u:p@h.example/db")).searchParams.get("sslmode")).toBe("verify-full");
+  });
+});
+
 describe("settings and watch list", () => {
   it("logs every settings change", async () => {
     await setSetting("ai", { ...DEFAULT_SETTINGS.ai, dailyCapUsd: 7 }, "test");
