@@ -2,6 +2,7 @@ import { q } from "@/lib/db";
 import { recordIdea, type CallSource, type NewCall, type RecordedIdea } from "@/lib/calls";
 import { errorText } from "@/lib/health";
 import { HttpError, OutOfTime, type GetOptions } from "@/lib/http";
+import { logLine } from "@/lib/log";
 import { num } from "@/lib/num";
 import { BOOK_HEARTBEAT_MS, saveCallSnapshot, saveSnapshots } from "@/lib/store";
 import { polyusFeeTerms, type FeeTerms } from "@/rules/fees";
@@ -191,7 +192,15 @@ export async function writeSingleCall(
     promptVersion: call.promptVersion ?? null,
     extra: call.extra,
   };
-  return recordIdea([leg], { madeAt });
+  const res = await recordIdea([leg], { madeAt });
+  // One line per call in the platform logs, so calls can be reviewed without signing in.
+  logLine({
+    call: {
+      id: res.ids[0], repeat: res.repeat, desk: call.desk, venue: snap.venue, market: snap.marketId, side: c.side,
+      ours: call.ourProbYes, bid: snap.yesBid, ask: snap.yesAsk, avgPrice: c.fill.avgPrice, contracts: c.fill.contracts, edge: c.edge,
+    },
+  });
+  return res;
 }
 
 /** This desk's latest call on this market (either side), if any. */

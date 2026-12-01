@@ -466,4 +466,78 @@ CREATE TRIGGER actuals_append_only BEFORE UPDATE OR DELETE ON actuals
   FOR EACH ROW EXECUTE FUNCTION forbid_change();
 `,
   },
+  {
+    version: 7,
+    name: "news",
+    sql: `
+-- Headlines as read from public news feeds. Append-only. first_seen_at is
+-- when this tool first saw the item; the feed's own time is kept beside it.
+CREATE TABLE news_items (
+  id bigserial PRIMARY KEY,
+  feed text NOT NULL,
+  item_key text NOT NULL,
+  title text NOT NULL,
+  summary text,
+  url text,
+  published_at timestamptz,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (feed, item_key)
+);
+CREATE INDEX news_items_seen ON news_items (first_seen_at DESC);
+CREATE TRIGGER news_items_append_only BEFORE UPDATE OR DELETE ON news_items
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- What the news desk made of one headline for one market: the market's price
+-- when the headline came out, how the AI read the headline, our estimate and
+-- the gap. Kept whether or not a call followed. Append-only.
+CREATE TABLE news_checks (
+  id bigserial PRIMARY KEY,
+  checked_at timestamptz NOT NULL DEFAULT now(),
+  news_id bigint NOT NULL REFERENCES news_items(id),
+  venue text NOT NULL,
+  market_id text NOT NULL,
+  market_version_id bigint NOT NULL REFERENCES market_versions(id),
+  stage text NOT NULL CHECK (stage IN ('triage','final')),
+  candidate_score numeric(6,3),
+  bears_on text NOT NULL CHECK (bears_on IN ('direct','related','unrelated')),
+  is_new boolean,
+  effect text CHECK (effect IN ('settles_yes','strong_yes','lean_yes','none','lean_no','strong_no','settles_no')),
+  reason text NOT NULL,
+  price_then_snapshot_id bigint REFERENCES price_snapshots(id),
+  price_then numeric(10,4),
+  price_then_at timestamptz,
+  price_at_check numeric(10,4),
+  our_prob_yes numeric(8,6),
+  gap numeric(10,4),
+  outcome text NOT NULL,
+  call_id bigint REFERENCES calls(id),
+  ai_model text NOT NULL,
+  prompt_version text NOT NULL,
+  rules_version text NOT NULL
+);
+CREATE INDEX news_checks_news ON news_checks (news_id);
+CREATE INDEX news_checks_market ON news_checks (venue, market_id, id DESC);
+CREATE INDEX news_checks_time ON news_checks (checked_at DESC);
+CREATE TRIGGER news_checks_append_only BEFORE UPDATE OR DELETE ON news_checks
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Headline and market pairs waiting for the AI. Operational: a row leaves
+-- when its check is logged in news_checks. Work that meets the spend cap
+-- waits here; it is never dropped.
+CREATE TABLE news_queue (
+  news_id bigint NOT NULL REFERENCES news_items(id),
+  venue text NOT NULL,
+  market_id text NOT NULL,
+  stage text NOT NULL CHECK (stage IN ('triage','final')),
+  score numeric(6,3) NOT NULL,
+  triage_note text,
+  queued_at timestamptz NOT NULL DEFAULT now(),
+  attempts integer NOT NULL DEFAULT 0,
+  last_error text,
+  last_attempt_at timestamptz,
+  PRIMARY KEY (news_id, venue, market_id)
+);
+CREATE INDEX news_queue_stage ON news_queue (stage, queued_at);
+`,
+  },
 ];

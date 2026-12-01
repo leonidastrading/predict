@@ -1,6 +1,7 @@
 import { BASE_RULES } from "@/desks/base/rules";
 import { DATA_RULES } from "@/desks/data/rules";
 import { WEATHER_RULES } from "@/desks/data/weatherRules";
+import { NEWS_FEEDS, NEWS_RULES } from "@/desks/news/rules";
 import { revalidatePath } from "next/cache";
 import { CATEGORIES } from "@/lib/categories";
 import { healthView, recentEvents, reportFailure, reportOk } from "@/lib/health";
@@ -94,8 +95,10 @@ async function saveAi(form: FormData) {
   "use server";
   const cap = Number(form.get("dailyCapUsd"));
   if (!Number.isFinite(cap) || cap < 0 || cap > 1000) throw new Error("Daily cap must be between 0 and 1000 dollars");
+  const newsPct = Number(form.get("newsSharePct"));
+  if (!Number.isFinite(newsPct) || newsPct < 0 || newsPct > 100) throw new Error("The news desk's share must be between 0 and 100 percent");
   const cur = await getSettings();
-  await setSetting("ai", { ...cur.ai, dailyCapUsd: cap }, "changed on the Settings page");
+  await setSetting("ai", { ...cur.ai, dailyCapUsd: cap, newsShare: newsPct / 100 }, "changed on the Settings page");
   revalidatePath("/settings");
 }
 
@@ -231,6 +234,11 @@ export default async function SettingsPage() {
           Daily spend cap (US dollars). Research that reaches it waits for the reset at midnight ET; it is never dropped.
           <input name="dailyCapUsd" type="number" step="0.5" defaultValue={s.ai.dailyCapUsd} />
         </label>
+        <label>
+          Share of the cap kept for the news desk (percent). Cross-venue matching has the rest, so neither can use up
+          the other&apos;s part.
+          <input name="newsSharePct" type="number" step="5" min="0" max="100" defaultValue={Math.round(s.ai.newsShare * 100)} />
+        </label>
         <p className="small muted">
           Models: {s.ai.triageModel} for the cheap first pass, {s.ai.finalModel} for the careful check (with
           Anthropic&apos;s server-side fallback switched on, so a declined request is retried on its default substitute
@@ -279,6 +287,18 @@ export default async function SettingsPage() {
             station. The spread around a forecast is measured from this tool&apos;s own log of forecasts against the
             readings later reported; no call is made until {WEATHER_RULES.minHistory} station-days are on record, once
             the day has begun at the station, or more than {WEATHER_RULES.maxLeadHours} hours ahead.
+          </li>
+          <li>
+            News reaction: headlines from {NEWS_FEEDS.length} public feeds are logged when first seen. A fresh one (the
+            feed&apos;s own time within {NEWS_RULES.freshWithinMinutes} minutes of first seen) is paired with watched
+            markets by text, then read by the AI against the market&apos;s rules. The desk does not guess a number from a
+            headline: it moves the market&apos;s own price from just before the headline by a fixed step in the direction
+            the reading gives. A call needs at least {(NEWS_RULES.minEdgePerContract * 100).toFixed(0)} cents a contract
+            after fees and must be made within {NEWS_RULES.maxMinutesToCall} minutes of the headline being first seen;
+            later readings are logged without a call.
+          </li>
+          <li>
+            Online sentiment: logged only (Stocktwits, for BTC, ETH and SOL). No rule turns it into calls yet.
           </li>
           <li>
             Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days

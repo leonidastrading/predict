@@ -15,6 +15,8 @@ import { CANDIDATE_RULES } from "@/desks/gap/candidates";
 import { FAMILY_RULES } from "@/desks/gap/family";
 import { AI_CALL_RULES, PROMPT_FINGERPRINTS } from "@/desks/gap/prompts";
 import { PAIR_RULES } from "@/desks/gap/rules";
+import { NEWS_AI_RULES, NEWS_PROMPT_FINGERPRINTS } from "@/desks/news/prompts";
+import { NEWS_FEEDS, NEWS_RULES } from "@/desks/news/rules";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
 import { FILL_RULES } from "@/rules/fill";
 import { GAP_RULES } from "@/rules/gap";
@@ -51,9 +53,11 @@ export function rulesManifest() {
       /** Bump "method" when the reading of weather terms or forecasts changes (desks/data/weather.ts, sources/nws.ts). */
       weather: { rules: WEATHER_RULES, method: 1 },
       baselines: { rules: BASE_RULES, desks: BASE_DESKS, method: 1 },
+      /** Bump "method" when the matching or the reading-to-call steps in desks/news change. */
+      news: { rules: NEWS_RULES, feeds: NEWS_FEEDS, aiCalls: NEWS_AI_RULES, method: 1 },
     },
     /** Prompt id -> fingerprint of its text and answer shape. */
-    prompts: { ...PROMPT_FINGERPRINTS },
+    prompts: { ...PROMPT_FINGERPRINTS, ...NEWS_PROMPT_FINGERPRINTS },
   };
 }
 

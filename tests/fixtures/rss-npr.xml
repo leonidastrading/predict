@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:npr="https://www.npr.org/rss/" xmlns:nprml="https://api.npr.org/nprml" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/" version="2.0">
+  <channel>
+    <title>NPR Topics: Politics</title>
+    <link>https://www.npr.org/templates/story/story.php?storyId=1014</link>
+    <description>Follow NPR Politics for nonpartisan coverage of government, elections, policy debates and voting rights. Plus weekday audio from The NPR Politics Podcast.</description>
+    <language>en</language>
+    <copyright>Copyright 2024 NPR - For Personal Use Only</copyright>
+    <generator>Story API Shim 1.2.24</generator>
+    <lastBuildDate>Tue, 01 Dec 2026 02:10:05 -0500</lastBuildDate>
+    <image>
+      <url>https://media.npr.org/images/podcasts/primary/npr_generic_image_300.jpg?s=200</url>
+      <title>NPR Topics: Politics</title>
+      <link>https://www.npr.org/sections/politics/</link>
+    </image>
+    <item>
+      <title>The future of abortion policy in Texas</title>
+      <description>Democrats in Texas won races for governor, attorney general and a U.S. Senator. But without control of the state Senate, lifting the abortion ban is unlikely. But there could be some other changes.</description>
+      <pubDate>Mon, 30 Nov 2026 18:05:14 -0500</pubDate>
+      <link>https://www.npr.org/2026/11/30/nx-s1-6039271/the-future-of-abortion-policy-in-texas</link>
+      <guid>https://www.npr.org/2026/11/30/nx-s1-6039271/the-future-of-abortion-policy-in-texas</guid>
+      <content:encoded><![CDATA[<p>Democrats in Texas won races for governor, attorney general and a U.S. Senator. But without control of the state Senate, lifting the abortion ban is unlikely. But there could be some other changes.</p><img src='https://media.npr.org/include/images/tracking/npr-rss-pixel.png?story=nx-s1-6039271' />]]></content:encoded>
+      <dc:creator>Olivia Aldridge</dc:creator>
+    </item>
+<item>
+      <title>These identical twins are making history, with one replacing the other in Congress</title>
+      <description>In January, Texas GOP Rep.-elect Trever Nehls will be sworn into the seat now held by his identical twin brother, Republican Rep. Troy Nehls.</description>
+      <pubDate>Mon, 30 Nov 2026 15:45:23 -0500</pubDate>
+      <link>https://www.npr.org/2026/11/30/nx-s1-6043189/trever-nehls-troy-nehls-congress-twins</link>
+      <guid>https://www.npr.org/2026/11/30/nx-s1-6043189/trever-nehls-troy-nehls-congress-twins</guid>
+      <content:encoded><![CDATA[<img src='https://npr.brightspotcdn.com/dims3/default/strip/false/crop/4002x3001+255+0/resize/4002x3001!/quality/85/format/webp/?url=https%3A%2F%2Fnpr-production-npr.s3.us-east-1.amazonaws.com%2Fbrightspot%2F30%2F5e%2Fd059eb4e4ad0bf1c7d8563839855%2F20261117-dctwincongress-aschukar-032.JPG' alt='Rep. Troy Nehls, R-Texas, right, and his twin brother, Rep.-elect Trever Nehls, pose for a portrait on Capitol Hill. Trever won election to the Texas seat held by Troy, his identical twin, the first time in congressional history that one identical twin has replaced the other in the same seat.'/><p>In January, Texas GOP Rep.-elect Trever Nehls will be sworn into the seat now held by his identical twin brother, Republican Rep. Troy Nehls.</p><p>(Image credit: Alyssa Schukar for NPR)</p><img src='https://media.npr.org/include/images/tracking/npr-rss-pixel.png?story=nx-s1-6043189' />]]></content:encoded>
+      <dc:creator>Claudia Grisales</dc:creator>
+    </item>
+<item>
+      <title>Anthropic has found a theoretical way to crack advanced encryption</title>
+      <description>Experts say the attack poses no immediate risk to the public. But it reveals a potential vulnerability that some worry could eventually be exploited.</description>
+      <pubDate>Mon, 30 Nov 2026 15:10:35 -0500</pubDate>
+      <link>https://www.npr.org/2026/11/30/nx-s1-6058206/anthropic-ai-lattice-advanced-encryption</link>
+      <guid>https://www.npr.org/2026/11/30/nx-s1-6058206/anthropic-ai-lattice-advanced-encryption</guid>
+      <content:encoded><![CDATA[<img src='https://npr.brightspotcdn.com/dims3/default/strip/false/crop/1024x683+0+0/resize/1024x683!/quality/85/format/webp/?url=https%3A%2F%2Fnpr-production-npr.s3.us-east-1.amazonaws.com%2Fbrightspot%2Fff%2Fa5%2F6f950459473bb52ab423428ce6eb%2Fgettyimages-2307043789.jpg' alt='The artificial intelligence company Anthropic has found a hypothetical pathway to attack an important encryption technology.'/><p>Experts say the attack poses no immediate risk to the public. But it reveals a potential vulnerability that some worry could eventually be exploited.</p><p>(Image credit: KIRILL KUDRYAVTSEV/AFP)</p><img src='https://media.npr.org/include/images/tracking/npr-rss-pixel.png?story=nx-s1-6058206' />]]></content:encoded>
+      <dc:creator>Geoff Brumfiel</dc:creator>
+    </item>
+</channel>
+</rss>

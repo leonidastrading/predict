@@ -7,6 +7,7 @@ export const DESK_LABELS: Record<string, string> = {
   "data.jobs": "Data and forecasts: unemployment",
   "data.gdp": "Data and forecasts: GDP",
   "data.weather": "Data and forecasts: weather",
+  news: "News reaction",
   "base.market": "Baseline: always the market",
   "base.longshot": "Baseline: long-shot fade",
   "base.random": "Baseline: random pick",

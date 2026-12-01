@@ -89,13 +89,27 @@ export async function latestForecast(source: string, subject: string, at: Date =
   return r ? toRow(r) : null;
 }
 
-/** The newest forecast of every subject, for display. */
-export async function currentForecasts(limit = 200): Promise<ForecastRow[]> {
+/**
+ * The newest forecast of every subject first seen in the last `days`, for
+ * display. Station weather forecasts (one subject per station and day, so
+ * hundreds) are left out unless asked for; they are counted separately.
+ */
+export async function currentForecasts(limit = 200, opts: { days?: number; weather?: boolean } = {}): Promise<ForecastRow[]> {
   const rows = await q<DbRow>(
     `SELECT * FROM (
-       SELECT DISTINCT ON (source, subject) * FROM forecasts ORDER BY source, subject, id DESC
+       SELECT DISTINCT ON (source, subject) * FROM forecasts
+       WHERE first_seen_at > now() - make_interval(days => $2::int) AND ($3::boolean OR source <> 'nws.grid')
+       ORDER BY source, subject, id DESC
      ) x ORDER BY first_seen_at DESC LIMIT $1`,
-    [limit],
+    [limit, opts.days ?? 30, opts.weather ?? false],
   );
   return rows.map(toRow);
+}
+
+/** How many station-and-day weather forecasts have been logged in the last two days. */
+export async function weatherForecastCount(): Promise<number> {
+  const [r] = await q<{ n: string }>(
+    "SELECT count(DISTINCT subject)::text AS n FROM forecasts WHERE source = 'nws.grid' AND first_seen_at > now() - interval '2 days'",
+  );
+  return Number(r?.n ?? 0);
 }

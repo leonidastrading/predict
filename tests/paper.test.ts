@@ -315,7 +315,7 @@ describe("rules version", () => {
     expect(rulesVersion()).toBe(rulesVersion());
     expect(rulesVersion()).toMatch(/^[0-9a-f]{16}$/);
     const m = rulesManifest();
-    expect(Object.keys(m.prompts).sort()).toEqual(["gap.final", "gap.triage"]);
+    expect(Object.keys(m.prompts).sort()).toEqual(["gap.final", "gap.triage", "news.final", "news.triage"]);
     expect(m.fees.kalshi.takerRate).toBe(0.07);
     expect(m.desks.gap.arithmetic.minEdgePerContract).toBe(0.01);
     expect(m.desks.gap.queue.minHoursToClose).toBe(48);

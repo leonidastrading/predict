@@ -2,7 +2,8 @@ import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { statusOf } from "@/lib/callStatus";
 import { q } from "@/lib/db";
-import { currentForecasts } from "@/lib/forecasts";
+import { currentForecasts, weatherForecastCount } from "@/lib/forecasts";
+import { recentNewsChecks } from "@/desks/news/desk";
 import { healthView } from "@/lib/health";
 import { buildLedger } from "@/lib/ledger";
 import { pct, usd } from "@/lib/num";
@@ -24,6 +25,15 @@ const FORECAST_NAMES: Record<string, string> = {
   "us.corepce.yoy": "Core PCE prices, change over twelve months",
   "us.unrate": "Unemployment rate",
   "us.gdp.saar": "Real GDP growth, annual rate",
+};
+const EFFECT_LABEL: Record<string, string> = {
+  settles_yes: "Settles it YES",
+  settles_no: "Settles it NO",
+  strong_yes: "Points strongly to YES",
+  strong_no: "Points strongly to NO",
+  lean_yes: "Leans YES",
+  lean_no: "Leans NO",
+  none: "No change",
 };
 const SOURCE_NAMES: Record<string, string> = {
   "clevelandfed.nowcast": "Cleveland Fed nowcast",
@@ -47,10 +57,12 @@ async function counts() {
 }
 
 export default async function Home() {
-  const [rows, c, ledger, allForecasts] = await Promise.all([healthView(), counts(), buildLedger(), currentForecasts(400)]);
-  // Station weather forecasts run to hundreds of rows; they are in the forecasts download.
-  const forecasts = allForecasts.filter((f) => !f.subject.startsWith("wx.")).slice(0, 40);
-  const weatherCount = allForecasts.length - allForecasts.filter((f) => !f.subject.startsWith("wx.")).length;
+  const [rows, c, ledger, allForecasts, weatherCount, news] = await Promise.all([
+    healthView(), counts(), buildLedger(), currentForecasts(60), weatherForecastCount(), recentNewsChecks(12),
+  ]);
+  // Station weather forecasts run to hundreds of rows; they are counted here and listed in the forecasts download.
+  const forecasts = allForecasts.filter((f) => f.source !== "stocktwits.stream");
+  const sentiment = allForecasts.filter((f) => f.source === "stocktwits.stream");
   const today = etDay();
   const todays = ledger.calls.filter((x) => etDay(x.madeAt) === today).reverse();
   const firstCalls = todays.filter((x) => x.repeatOf === null);
@@ -208,8 +220,77 @@ export default async function Home() {
       <p className="muted small">
         These are other people&apos;s public estimates, not results. A call may only use a forecast that had already
         been logged here when the call was made.
-        {weatherCount > 0 && <> Also followed: {weatherCount} or more station temperature forecasts from the National Weather Service.</>}{" "}
+        {weatherCount > 0 && <> Also followed: {weatherCount} station temperature forecasts from the National Weather Service.</>}{" "}
         Everything logged is in the <a href="/api/export/forecasts">forecasts download</a> (CSV).
+      </p>
+      {sentiment.length > 0 && (
+        <p className="muted small">
+          Online sentiment, logged only (no calls come from it yet):{" "}
+          {sentiment
+            .map((f) => `${f.subject.split(":")[1]?.replace(".X", "")} ${f.value === null ? "no tagged messages" : `${pct(f.value)} bullish`}`)
+            .join("; ")}{" "}
+          among the tagged messages in Stocktwits&apos; latest 30 for each. This crowd leans one way most of the time, so a
+          reading only means something against its own usual level, which is being measured.
+        </p>
+      )}
+
+      <h2>News the desk has read</h2>
+      {news.length === 0 ? (
+        <div className="note muted">
+          Nothing yet. Headlines from public news feeds are logged as they appear; a fresh one that bears directly on a
+          watched market gets a careful reading, and that reading is listed here whether or not a call follows.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Headline first seen</th>
+                <th>Headline</th>
+                <th>Market</th>
+                <th className="num">Price then</th>
+                <th>Reading</th>
+                <th className="num">Ours</th>
+                <th className="num">Gap</th>
+                <th>What followed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {news.map((n) => (
+                <tr key={n.id}>
+                  <td className="small">{fmtET(n.firstSeenAt)}</td>
+                  <td className="small">
+                    {n.url ? (
+                      <a href={n.url} rel="noreferrer" target="_blank">
+                        {n.headline}
+                      </a>
+                    ) : (
+                      n.headline
+                    )}
+                    <div className="muted">{n.feed}</div>
+                  </td>
+                  <td className="small">
+                    <Link href={`/markets/${n.venue}/${encodeURIComponent(n.marketId)}`}>{n.marketTitle}</Link>
+                  </td>
+                  <td className="num">{n.priceThen === null ? "none" : pct(n.priceThen, 1)}</td>
+                  <td className="small">
+                    {n.effect ? EFFECT_LABEL[n.effect] ?? n.effect : "not read"}
+                    <div className="muted">{n.reason}</div>
+                  </td>
+                  <td className="num">{n.ourProbYes === null ? "none" : pct(n.ourProbYes, 1)}</td>
+                  <td className="num">{n.gap === null ? "none" : `${n.gap > 0 ? "+" : ""}${(n.gap * 100).toFixed(1)} pts`}</td>
+                  <td className="small">{n.callId ? <Link href={`/calls/${n.callId}`}>call {n.callId}</Link> : n.outcome}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">
+        &quot;Price then&quot; is the market&apos;s price just before the headline came out. &quot;Ours&quot; is that price
+        moved by a fixed step in the direction the news points; the desk does not guess a number from a headline. The
+        gap is the difference. Markets often hear news before a feed publishes it. Every reading is in the{" "}
+        <a href="/api/export/news">news download</a> (CSV).
       </p>
 
       <h2>Data being logged</h2>

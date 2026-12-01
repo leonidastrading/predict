@@ -135,9 +135,25 @@ export function aiKeyPresent(): boolean {
   return keyCheck();
 }
 
-export async function spentOn(day: string = etDay()): Promise<number> {
-  const [r] = await q<{ s: string | null }>("SELECT sum(cost_usd)::text AS s FROM ai_usage WHERE et_day = $1", [day]);
+/** Dollars spent on a day (Eastern Time), in all or by one desk's purposes (for example "news."). */
+export async function spentOn(day: string = etDay(), purposePrefix?: string): Promise<number> {
+  const [r] = await q<{ s: string | null }>(
+    "SELECT sum(cost_usd)::text AS s FROM ai_usage WHERE et_day = $1 AND ($2::text IS NULL OR purpose LIKE $2::text || '%')",
+    [day, purposePrefix ?? null],
+  );
   return Number(r?.s ?? 0);
+}
+
+/**
+ * The daily cap is shared between the desks that use AI, so one cannot starve
+ * the other: the news desk has its own share, and matching has the rest.
+ */
+export type BudgetGroup = "matching" | "news";
+const GROUP_PREFIX: Record<BudgetGroup, string> = { matching: "gap.", news: "news." };
+
+export function groupCapUsd(group: BudgetGroup, ai: { dailyCapUsd: number; newsShare: number }): number {
+  const share = Math.min(1, Math.max(0, ai.newsShare));
+  return ai.dailyCapUsd * (group === "news" ? share : 1 - share);
 }
 
 export type AiFailure =
@@ -160,8 +176,13 @@ let reservedUsd = 0;
 export interface AiCall<T> extends Omit<StructuredRequest<T>, "useFallbacks"> {
   /** What this call is for, for the spend log (for example "gap.triage"). */
   purpose: string;
+  /** Which share of the daily cap the call draws on. Matching when not given. */
+  budget?: BudgetGroup;
   useFallbacks?: boolean;
 }
+
+// Reservations by group, for calls in flight in this process.
+const reservedBy: Record<BudgetGroup, number> = { matching: 0, news: 0 };
 
 /**
  * One structured AI call: cap check, call, cost log. Never throws for the
@@ -172,7 +193,9 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
     return { ok: false, kind: "no key", message: "ANTHROPIC_API_KEY is not set in Vercel", costUsd: 0 };
   }
   const day = etDay();
-  const cap = (await getSettings()).ai.dailyCapUsd;
+  const ai = (await getSettings()).ai;
+  const cap = ai.dailyCapUsd;
+  const group: BudgetGroup = call.budget ?? "matching";
   const reserve = worstCaseCost(call.model, call.system.length + call.user.length, call.maxTokens);
   const spent = await spentOn(day);
   if (spent + reservedUsd + reserve > cap + 1e-9) {
@@ -183,7 +206,19 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
       costUsd: 0,
     };
   }
+  const groupCap = groupCapUsd(group, ai);
+  const groupSpent = await spentOn(day, GROUP_PREFIX[group]);
+  if (groupSpent + reservedBy[group] + reserve > groupCap + 1e-9) {
+    const who = group === "news" ? "the news desk's" : "cross-venue matching's";
+    return {
+      ok: false,
+      kind: "cap reached",
+      message: `${who} share of today's AI spend ($${groupCap.toFixed(2)} of the $${cap.toFixed(2)} cap) is used up ($${groupSpent.toFixed(2)} spent); waiting for the reset at midnight ET`,
+      costUsd: 0,
+    };
+  }
   reservedUsd += reserve;
+  reservedBy[group] += reserve;
   const log = async (served: string | null, u: AiUsage, cost: number, outcome: string, detail: string | null) => {
     await q(
       `INSERT INTO ai_usage (et_day, purpose, model_requested, model_served, input_tokens, output_tokens,
@@ -225,5 +260,6 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
     return { ok: false, kind, message, costUsd: 0 };
   } finally {
     reservedUsd -= reserve;
+    reservedBy[group] -= reserve;
   }
 }

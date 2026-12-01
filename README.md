@@ -44,6 +44,19 @@ Not built, and why: CME FedWatch has no public data feed (its site refuses
 automated reads), there is no public nowcast for payrolls, and BLS's own API
 refuses unregistered callers from shared addresses.
 
+## News and sentiment (checked against the live sources, 2026-12-01)
+
+- News: ten public RSS feeds (`src/desks/news/rules.ts`, `src/sources/rss.ts`):
+  Federal Reserve press releases, the White House, BBC, NPR, the Guardian, the
+  New York Times and Politico. Only the headline, a short summary, the link
+  and the times are kept. AP, CNBC and BLS refuse automated reads.
+- Sentiment: Stocktwits' public symbol stream for BTC, ETH and SOL
+  (`src/sources/stocktwits.ts`). Only counts of messages tagged bullish or
+  bearish are kept. It is logged only: no rule turns it into calls yet,
+  because that crowd leans one way most of the time and its usual level has
+  to be measured first. Reddit and Bluesky's public search refuse automated
+  reads without an account.
+
 ## Jobs (Vercel Cron, see `vercel.json`)
 
 | Job | Every | What |
@@ -55,18 +68,19 @@ refuses unregistered callers from shared addresses.
 | `resolutions` | 30 min | Results as published by each venue. |
 | `pairs` | 10 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. The careful check is asked first about the pairs whose quoted prices leave the most room for a gap, and is asked once per pair of events: other rungs of the same ladder (or names on the same list) take its answer when code can show their wording is identical apart from the outcome (`src/desks/gap/family.ts`). A match counts only under the careful-check prompt in force; older matches are checked again. |
 | `gap-scan` | 5 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
-
+| `news` | 5 min | Reads the public news feeds and logs each headline when first seen; pairs fresh ones with watched markets by text; a cheap AI pass rules out coincidences and a careful one says which way the news points; logs the price then, our estimate and the gap for every pair read; writes a call when the estimate beats the live price by enough. Also logs the sentiment readings. Uses its own share of the daily AI cap. |
 | `data` | 10 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
 | `weather` | 10 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 20 min | Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs the three no-skill baselines on it. Later runs the same day only carry on if the first was cut short. |
 
-Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs`), saves its place, and continues next run.
+Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
 each run writes a one-line summary to the Vercel logs (counts and errors).
-The matching job also writes one line per AI decision (market ids, titles,
-verdict and reason), so the decisions can be reviewed from the logs. Log lines
-never contain a key.
+The matching and news jobs also write one line per AI decision (market ids,
+titles, verdict and reason), and every single-market call writes one line, so
+decisions and calls can be reviewed from the logs. Log lines never contain a
+key.
 
 To run a job by hand, use the Vercel CLI while signed in as the owner:
 
@@ -99,6 +113,13 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     from the source's published track record. No call is made on a release day
     or after it. A market is called once per view: again only when our own
     estimate has moved.
+  - `news`: news reaction (`src/desks/news`). The desk does not guess a
+    probability from a headline. It starts from the market's own price just
+    before the headline came out and moves it by a fixed step in the direction
+    the careful reading gives (or to near-certainty when the headline reports
+    the settling event itself). Every pair read is logged in `news_checks`
+    with the headline's first-seen time, the price then, our estimate and the
+    gap, whether or not a call follows. A call needs the news to be fresh.
   - `base.market`, `base.longshot`, `base.random`: the baselines
     (`src/desks/base`). They take the market's own price as their probability
     and differ only in the side they buy. They are scored but never take a

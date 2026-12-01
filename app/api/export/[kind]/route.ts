@@ -174,6 +174,32 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     );
   }
 
+  if (kind === "news") {
+    // Every headline and market pair the news desk looked at: when the headline was first seen, the price then,
+    // the reading, our estimate, the gap and what followed.
+    const rows = await q(
+      `SELECT c.id AS check_id, c.checked_at, n.feed, n.title AS headline, n.url AS headline_url, n.published_at AS feed_time,
+         n.first_seen_at AS headline_first_seen_at, c.venue, c.market_id, v.title AS market_title, c.stage, c.bears_on, c.is_new,
+         c.effect, c.reason, c.price_then, c.price_then_at, c.price_at_check, c.our_prob_yes, c.gap, c.outcome, c.call_id,
+         c.ai_model, c.prompt_version, c.rules_version
+       FROM news_checks c JOIN news_items n ON n.id = c.news_id JOIN market_versions v ON v.id = c.market_version_id
+       ORDER BY c.id LIMIT 100000`,
+    );
+    const out = rows.map((r) => ({ ...r, headline_first_seen_at_et: fmtET(r.headline_first_seen_at as Date) }));
+    return csvResponse(
+      `news-${day}.csv`,
+      toCsv(
+        [
+          "check_id", "checked_at", "feed", "headline", "headline_url", "feed_time", "headline_first_seen_at",
+          "headline_first_seen_at_et", "venue", "market_id", "market_title", "stage", "bears_on", "is_new", "effect", "reason",
+          "price_then", "price_then_at", "price_at_check", "our_prob_yes", "gap", "outcome", "call_id", "ai_model",
+          "prompt_version", "rules_version",
+        ],
+        out,
+      ),
+    );
+  }
+
   if (kind === "pairs") {
     const rows = await q(
       `SELECT id AS decision_id, decided_at, kalshi_market_id, polyus_market_id, stage, verdict, polarity, same_outcome,

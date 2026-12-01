@@ -37,6 +37,9 @@ export const SOURCE_LABELS: Record<string, string> = {
   "data.nws": "National Weather Service forecasts and daily climate reports",
   "data.weather": "Weather part of the data desk (temperature markets)",
   "base.desks": "Baselines (always the market, long-shot fade, random pick)",
+  "news.feeds": "News feeds (headlines, logged when first seen)",
+  "news.desk": "News reaction desk (AI reading of fresh headlines)",
+  "sentiment.log": "Online sentiment readings (logged only, no calls yet)",
   ai: "AI model calls",
 };
 
@@ -107,6 +110,9 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "data.nws": 45,
   "data.weather": 45,
   "base.desks": 90,
+  "news.feeds": 30,
+  "news.desk": 30,
+  "sentiment.log": 60,
 };
 
 export interface HealthView extends HealthRow {
