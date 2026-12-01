@@ -269,7 +269,10 @@ export async function readSources(
   const out: SourceRead[] = [];
   for (const source of Object.keys(readers) as SourceName[]) {
     const st = (state[source] ??= {});
-    if (st.triedAt && now - st.triedAt < DATA_RULES.readEveryMinutes[source] * 60_000) continue;
+    // A source whose last read failed is tried again sooner than its usual interval.
+    const lastFailed = st.triedAt !== undefined && (st.okAt === undefined || st.okAt < st.triedAt);
+    const everyMin = lastFailed ? Math.min(DATA_RULES.retryFailedAfterMinutes, DATA_RULES.readEveryMinutes[source]) : DATA_RULES.readEveryMinutes[source];
+    if (st.triedAt && now - st.triedAt < everyMin * 60_000) continue;
     st.triedAt = now;
     try {
       const note = await readers[source]();

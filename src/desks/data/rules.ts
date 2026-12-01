@@ -31,6 +31,8 @@ export const DATA_RULES = {
     // Released figures (first releases) from FRED, once FRED_API_KEY is set in Vercel.
     "fred.releases": 360,
   },
+  /** A source whose last read failed is tried again after this many minutes (or its usual interval, if shorter). */
+  retryFailedAfterMinutes: 30,
   /** GDP: fewest past quarters at the same distance before GDPNow's own track record is used. */
   gdpMinQuarters: 30,
   /** GDP: no call when GDPNow and the NY Fed Staff Nowcast for the quarter differ by more than this many points. */

@@ -439,6 +439,11 @@ describe("the data and forecasts desk", () => {
     };
     // Nothing is due, so nothing is read (and no network is touched).
     expect(await readSources(state, [], {})).toEqual([]);
+    // A failed read is tried again after 30 minutes, not after its usual 6 hours.
+    const failedAt = Date.now() - 31 * 60_000;
+    const due = { ...state, "fred.releases": { triedAt: failedAt, okAt: failedAt - 1000 } };
+    const r = await readSources(due, [], {}, Date.now());
+    expect(r.map((x) => x.source)).toEqual(["fred.releases"]);
     expect(periodLabel("2026Q4")).toBe("the fourth quarter of 2026");
     expect(periodLabel("2026-11")).toBe("November 2026");
   });
