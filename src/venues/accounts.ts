@@ -33,8 +33,34 @@ export function readPem(text: string): string {
   return t.includes("\\n") ? t.replace(/\\n/g, "\n") : t;
 }
 
+/**
+ * A private key pasted into an environment variable often loses its line
+ * breaks (one line with spaces) or its BEGIN/END lines. Rebuild a proper PEM
+ * in those cases; a key that still cannot be read gives a plain error that
+ * never contains the key.
+ */
 export function kalshiKeyFrom(pem: string): KeyObject {
-  return createPrivateKey(readPem(pem));
+  const text = readPem(pem);
+  const m = /-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/.exec(text);
+  if (m) {
+    const body = m[2]!.replace(/\s+/g, "");
+    const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? body;
+    return createPrivateKey(`-----BEGIN ${m[1]}-----\n${wrapped}\n-----END ${m[1]}-----\n`);
+  }
+  const bare = text.replace(/\s+/g, "");
+  if (/^[A-Za-z0-9+/]+=*$/.test(bare)) {
+    const der = Buffer.from(bare, "base64");
+    for (const type of ["pkcs8", "pkcs1"] as const) {
+      try {
+        return createPrivateKey({ key: der, format: "der", type });
+      } catch {
+        // try the next form
+      }
+    }
+  }
+  throw new Error(
+    "KALSHI_PRIVATE_KEY could not be read as a private key. Paste the whole key file, including its BEGIN and END lines, into the Vercel variable.",
+  );
 }
 
 /** What Kalshi signs: timestamp, method and path from /trade-api/v2, without the query string. */

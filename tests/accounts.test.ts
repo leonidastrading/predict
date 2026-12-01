@@ -50,6 +50,32 @@ describe("Kalshi request signing (docs.kalshi.com, API keys)", () => {
   });
 });
 
+describe("reading a Kalshi key pasted into Vercel", () => {
+  it("accepts the key on one line with spaces, without its BEGIN/END lines, or as given", () => {
+    for (const type of ["pkcs1", "pkcs8"] as const) {
+      const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const pem = privateKey.export({ type, format: "pem" }).toString();
+      expect(kalshiKeyFrom(pem).asymmetricKeyType).toBe("rsa");
+      expect(kalshiKeyFrom(pem.replace(/\n/g, " ")).asymmetricKeyType).toBe("rsa");
+      const bare = pem.replace(/-----[A-Z ]+-----/g, "").trim();
+      expect(kalshiKeyFrom(bare).asymmetricKeyType).toBe("rsa");
+    }
+    const ed = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    expect(kalshiKeyFrom(ed.replace(/\n/g, " ")).asymmetricKeyType).toBe("ed25519");
+  });
+
+  it("says what to do when the text is not a key, without echoing it", () => {
+    let message = "";
+    try {
+      kalshiKeyFrom("not a key at all");
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/could not be read as a private key/);
+    expect(message).not.toContain("not a key at all");
+  });
+});
+
 describe("Polymarket US request signing (docs.polymarket.us, authentication)", () => {
   it("signs timestamp, GET and the /v1 path with the first 32 bytes of the base64 secret", () => {
     const { seed, pub, publicKey } = ed25519Seed();
