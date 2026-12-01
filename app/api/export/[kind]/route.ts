@@ -192,6 +192,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
       book_starting_cash: l.book.startingCash,
       book_min_edge: l.book.minEdge,
       book_max_open: l.book.maxOpen,
+      book_max_per_release: l.book.maxPerRelease,
     };
     const rows: Record<string, unknown>[] = [];
     for (const p of l.positions) {

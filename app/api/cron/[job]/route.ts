@@ -7,6 +7,7 @@ import { runKalshiCatalogue, runPolyCatalogue } from "@/jobs/catalogue";
 import { runData } from "@/jobs/data";
 import { runGapScan, runPairs } from "@/jobs/gap";
 import { runNews } from "@/jobs/news";
+import { runProbe } from "@/jobs/probe";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 import { runWeather } from "@/jobs/weather";
@@ -27,6 +28,7 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   baselines: runBaselines,
   weather: runWeather,
   news: runNews,
+  probe: runProbe,
 };
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string }> }) {

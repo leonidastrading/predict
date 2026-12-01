@@ -40,6 +40,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   "news.feeds": "News feeds (headlines, logged when first seen)",
   "news.desk": "News reaction desk (AI reading of fresh headlines)",
   "sentiment.log": "Online sentiment readings (logged only, no calls yet)",
+  "probe.hosts": "Which sources answer from Vercel (checked once a day)",
   ai: "AI model calls",
 };
 
@@ -113,6 +114,7 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "news.feeds": 30,
   "news.desk": 30,
   "sentiment.log": 60,
+  "probe.hosts": 26 * 60,
 };
 
 export interface HealthView extends HealthRow {

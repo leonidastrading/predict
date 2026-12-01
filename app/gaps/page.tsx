@@ -26,7 +26,7 @@ function Checks({ p }: { p: PairRow }) {
       <li>
         Same deadline: <strong>{yesNo(p.sameDeadline)}</strong>. {p.sameDeadlineWhy}
       </li>
-      {p.residualRisk && <li>What could still go wrong: {p.residualRisk}</li>}
+      {p.residualRisk && <li>Where the two could settle differently: {p.residualRisk}</li>}
     </ul>
   );
 }

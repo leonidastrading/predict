@@ -89,6 +89,7 @@ async function saveBook(form: FormData) {
       startingCash: n("startingCash", 100, 10_000_000),
       minEdge: Math.round(n("minEdgeCents", 0, 50) * 10) / 1000,
       maxOpen: Math.round(n("maxOpen", 0, 100_000)),
+      maxPerRelease: n("maxPerRelease", 0, 10_000_000),
     },
     "changed on the Settings page",
   );
@@ -217,6 +218,10 @@ export default async function SettingsPage() {
           <label>
             Most positions open at once (0 means no limit)
             <input name="maxOpen" type="number" step="1" defaultValue={s.book.maxOpen} />
+          </label>
+          <label>
+            Most dollars open on one release or event (0 means no limit)
+            <input name="maxPerRelease" type="number" step="50" defaultValue={s.book.maxPerRelease} />
           </label>
         </div>
         <p className="small muted">

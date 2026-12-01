@@ -17,6 +17,7 @@ import {
   TRIAGE_SYSTEM,
   TriageSchema,
   finalUserText,
+  differencesText,
   gateFinal,
   triageUserText,
   type MarketText,
@@ -660,7 +661,7 @@ export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<S
           row, kalshi, polyus, stage: "final", verdict: gate.verdict, polarity: gate.polarity,
           sameOutcome: a.same_outcome, sameOutcomeWhy: a.same_outcome_why, sameRules: a.same_source_and_rules,
           sameRulesWhy: a.same_source_and_rules_why, sameDeadline: a.same_deadline, sameDeadlineWhy: a.same_deadline_why,
-          residualRisk: a.residual_risk, summary: gate.gateNote ? `${a.summary} (${gate.gateNote})` : a.summary,
+          residualRisk: differencesText(a), summary: gate.gateNote ? `${a.summary} (${gate.gateNote})` : a.summary,
           aiModel: res.model, promptVersion: FINAL_PROMPT_VERSION,
         });
         out.decided += 1;
@@ -684,7 +685,7 @@ export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<S
               !a.same_outcome ? a.same_outcome_why : !a.same_source_and_rules ? a.same_source_and_rules_why : !a.same_deadline ? a.same_deadline_why : "",
               300,
             ),
-            risk: clipText(a.residual_risk, 300),
+            differences: clipText(differencesText(a), 400),
             model: res.model,
           },
         });
@@ -707,11 +708,13 @@ export async function finalQueue(): Promise<FinalRow[]> {
     `LEFT JOIN LATERAL (SELECT s.yes_bid, s.yes_ask FROM price_snapshots s
        WHERE s.venue = '${venue}' AND s.market_id = pq.${col} ORDER BY s.read_at DESC LIMIT 1) ${venue[0]} ON true`;
   const rows = await q<
-    QueueRow & { attempts: number; k_bid: string | null; k_ask: string | null; p_bid: string | null; p_ask: string | null; k_family: string | null; p_family: string | null }
+    QueueRow & { attempts: number; k_bid: string | null; k_ask: string | null; p_bid: string | null; p_ask: string | null; k_family: string | null; p_family: string | null; recheck: boolean }
   >(
     `SELECT pq.kalshi_market_id, pq.polyus_market_id, pq.kalshi_text_hash, pq.polyus_text_hash, pq.score::text, pq.shared_terms,
        pq.triage_note, pq.attempts, k.yes_bid AS k_bid, k.yes_ask AS k_ask, p.yes_bid AS p_bid, p.yes_ask AS p_ask,
-       kv.event_id AS k_family, pv.raw->>'question' AS p_family
+       kv.event_id AS k_family, pv.raw->>'question' AS p_family,
+       EXISTS (SELECT 1 FROM pair_decisions d WHERE d.kalshi_market_id = pq.kalshi_market_id
+         AND d.polyus_market_id = pq.polyus_market_id AND d.stage = 'final' AND d.verdict = 'match') AS recheck
      FROM pair_queue pq ${last("kalshi", "kalshi_market_id")} ${last("polyus", "polyus_market_id")}
      LEFT JOIN markets km ON km.venue = 'kalshi' AND km.market_id = pq.kalshi_market_id
      LEFT JOIN market_versions kv ON kv.id = km.latest_version_id
@@ -728,6 +731,8 @@ export async function finalQueue(): Promise<FinalRow[]> {
     .sort(
       (a, b) =>
         a.attempts - b.attempts ||
+        // Pairs once confirmed under an older prompt are checked again first: the gap desk trades on them.
+        Number(b.recheck) - Number(a.recheck) ||
         (b.room ?? -Infinity) - (a.room ?? -Infinity) ||
         Number(b.score) - Number(a.score) ||
         a.kalshi_market_id.localeCompare(b.kalshi_market_id),

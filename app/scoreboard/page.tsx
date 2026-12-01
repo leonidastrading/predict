@@ -306,6 +306,7 @@ export default async function ScoreboardPage() {
         Starting with {usd(l.book.startingCash, 0)} of paper cash; ${l.book.positionDollars} a position, at most{" "}
         {l.book.maxNewPerDay} new positions a day
         {l.book.maxOpen > 0 ? `, at most ${l.book.maxOpen} open at once` : ""}
+        {l.book.maxPerRelease > 0 ? `, at most ${usd(l.book.maxPerRelease, 0)} open on one release or event` : ""}
         {l.book.minEdge > 0 ? `, only calls with an edge of at least ${(l.book.minEdge * 100).toFixed(1)}¢ a contract` : ""},{" "}
         {l.book.desks.length ? `desks: ${l.book.desks.map(deskLabel).join(", ")}` : "all desks except the baselines"},{" "}
         {l.book.categories.length ? `categories: ${l.book.categories.join(", ")}` : "all categories"}. These are settings,

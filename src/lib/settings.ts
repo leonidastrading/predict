@@ -58,6 +58,12 @@ export interface BookSettings {
   minEdge: number;
   /** Most positions open at the same time. 0 means no limit. */
   maxOpen: number;
+  /**
+   * Most dollars (fees included) in open positions on one release or event,
+   * counting calls linked through either. Calls on one release rise and fall
+   * together. 0 means no limit.
+   */
+  maxPerRelease: number;
 }
 
 export interface SettingsShape {
@@ -88,6 +94,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
     startingCash: 10_000,
     minEdge: 0,
     maxOpen: 0,
+    maxPerRelease: 500,
   },
 };
 

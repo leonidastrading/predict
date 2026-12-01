@@ -26,7 +26,7 @@ export const MEASURE_RULES = {
     tries: 2000,
     minGroups: 8,
     unlikelyBelow: 0.05,
-    groups: "calls that rise and fall together share one coin: one release (data desks), one station and day (weather), otherwise one event",
+    groups: "calls that rise and fall together share one coin: calls on the same release (data desks), station and day (weather) or event are one group, and so are calls linked through any of these",
   },
 } as const;
 
@@ -176,15 +176,53 @@ export function luckTest(calls: LuckCall[], seedText: string, rules = MEASURE_RU
   return { calls: calls.length, groups: groups.length, ourReturn: r4(ourReturn), tries: rules.tries, share: r4(atLeast / rules.tries), verdict };
 }
 
-/** Which calls share a coin in the luck test. */
-export function luckGroup(c: {
-  venue: string;
-  marketId: string;
-  eventId: string | null;
-  extra: Record<string, unknown>;
-}): string {
+/**
+ * The keys that tie a call to others that rise and fall with it: always its
+ * event, plus its release (data desks) or its station and day (weather).
+ */
+export function groupKeys(c: { venue: string; marketId: string; eventId: string | null; extra: Record<string, unknown> }): string[] {
   const e = c.extra;
-  if (typeof e.releaseDay === "string" && e.releaseDay) return `release ${e.releaseDay}`;
-  if (typeof e.station === "string" && typeof e.day === "string") return `station ${e.station} on ${e.day}`;
-  return `event ${c.venue}:${c.eventId ?? c.marketId}`;
+  const keys = [`event ${c.venue}:${c.eventId ?? c.marketId}`];
+  if (typeof e.releaseDay === "string" && e.releaseDay) keys.push(`release ${e.releaseDay}`);
+  if (typeof e.station === "string" && typeof e.day === "string") keys.push(`station ${e.station} on ${e.day}`);
+  return keys;
+}
+
+/**
+ * Calls that share any key (the same release, or the same event) are one
+ * group, and so are calls linked through a chain of shared keys. The group is
+ * named after its release, or its station and day, when it has one.
+ */
+export function linkGroups(items: { id: number; keys: string[] }[]): Map<number, string> {
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    let r = k;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    let x = k;
+    while (parent.get(x) !== r) {
+      const next = parent.get(x)!;
+      parent.set(x, r);
+      x = next;
+    }
+    return r;
+  };
+  for (const it of items) for (const k of it.keys) if (!parent.has(k)) parent.set(k, k);
+  for (const it of items) {
+    for (const k of it.keys.slice(1)) {
+      const a = find(it.keys[0]!);
+      const b = find(k);
+      if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
+    }
+  }
+  const members = new Map<string, string[]>();
+  for (const k of parent.keys()) {
+    const r = find(k);
+    members.set(r, [...(members.get(r) ?? []), k]);
+  }
+  const label = new Map<string, string>();
+  for (const [r, ks] of members) {
+    const sorted = [...ks].sort();
+    label.set(r, sorted.find((k) => k.startsWith("release ")) ?? sorted.find((k) => k.startsWith("station ")) ?? sorted[0]!);
+  }
+  return new Map(items.map((it) => [it.id, label.get(find(it.keys[0]!))!]));
 }

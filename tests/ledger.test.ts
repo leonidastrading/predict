@@ -6,7 +6,7 @@ import { kalshiFeeTerms, polyusFeeTerms } from "@/rules/fees";
 
 const K = kalshiFeeTerms({ feeType: "quadratic", multiplier: 1 });
 const P = polyusFeeTerms(0.11);
-const book: BookSettings = { ...DEFAULT_SETTINGS.book, positionDollars: 100, maxNewPerDay: 10 };
+const book: BookSettings = { ...DEFAULT_SETTINGS.book, positionDollars: 100, maxNewPerDay: 10, maxPerRelease: 0 };
 const near = (a: number | null, b: number, eps = 1e-6) => expect(Math.abs((a ?? NaN) - b)).toBeLessThan(eps);
 
 let nextId = 1;

@@ -11,7 +11,7 @@ const { DEFAULT_SETTINGS, setSetting } = await import("@/lib/settings");
 const { AI_PRICES, aiStructured, costUsd, setAiBackendForTests, spentOn, worstCaseCost } = await import("@/lib/ai");
 const { buildLedger } = await import("@/lib/ledger");
 const { findCandidates, tokenize, CANDIDATE_RULES } = await import("@/desks/gap/candidates");
-const { FINAL_PROMPT_VERSION, FinalSchema, TRIAGE_PROMPT_VERSION, TriageSchema, finalUserText, gateFinal, triageUserText } =
+const { FINAL_PROMPT_VERSION, FINAL_SYSTEM, FinalSchema, TRIAGE_PROMPT_VERSION, TriageSchema, differencesText, finalUserText, gateFinal, triageUserText } =
   await import("@/desks/gap/prompts");
 const { activePairs, finalQueue, listPairs, queueCounts, refreshCandidates, runFinal, runTriage } = await import("@/desks/gap/pairs");
 const { PAIR_RULES, quotedRoom } = await import("@/desks/gap/rules");
@@ -104,7 +104,7 @@ const finalAnswer = (over: Partial<FinalAnswer> = {}): FinalAnswer => ({
   same_outcome: true, same_outcome_why: "Both pay when the rate is above the same level.",
   same_source_and_rules: true, same_source_and_rules_why: "Both settle on the Fed's announced target range.",
   same_deadline: true, same_deadline_why: "Both settle on the December 2027 meeting.",
-  polarity: "same", residual_risk: "None found.", verdict: "match",
+  polarity: "same", differences: [], verdict: "match",
   summary: "Both ask whether the Fed's upper bound is above the same level after the same meeting.", ...over,
 });
 const isTriage = (req: StructuredRequest<unknown>) => req.system.includes("first pass");
@@ -149,6 +149,29 @@ describe("the match gate", () => {
     expect(gateFinal(finalAnswer({ verdict: "different" })).verdict).toBe("different");
   });
 
+  it("one rule: any case where the two could settle differently, a tie included, makes a near-miss", () => {
+    // The Iowa caucus case: every check passes, but Polymarket US splits the payout
+    // on an exact tie and Kalshi's rules say nothing about ties.
+    const tie = finalAnswer({
+      differences: ["On an exact tie for most votes, Polymarket US splits the $1 payout among the tied candidates; Kalshi's rules do not say how a tie pays."],
+    });
+    const g = gateFinal(tie);
+    expect(g.verdict).toBe("near_miss");
+    expect(g.polarity).toBeNull();
+    expect(g.gateNote).toMatch(/1 case where the two could settle differently/);
+    expect(g.gateNote).toMatch(/exact tie/);
+    expect(differencesText(tie)).toBe("1. On an exact tie for most votes, Polymarket US splits the $1 payout among the tied candidates; Kalshi's rules do not say how a tie pays.");
+    expect(differencesText(finalAnswer())).toBe("None found.");
+    // Blank entries do not count as differences.
+    expect(gateFinal(finalAnswer({ differences: ["  "] })).verdict).toBe("match");
+  });
+
+  it("the careful-check prompt states the one rule, ties included", () => {
+    expect(FINAL_SYSTEM).toMatch(/settle identically in every possible case, ties and edge cases included/);
+    expect(FINAL_SYSTEM).toMatch(/exact tie/);
+    expect(FINAL_PROMPT_VERSION).toMatch(/^gap\.final\.v3#/);
+  });
+
   it("the database refuses a match that failed a check, whatever the code does", async () => {
     await saveCatalogue([K_FED, P_FED], policy);
     const ins = (sameDeadline: boolean) =>
@@ -167,7 +190,7 @@ describe("the match gate", () => {
     const m = rulesManifest();
     expect(Object.keys(m.prompts)).toEqual(expect.arrayContaining(["gap.triage", "gap.final"]));
     expect(TRIAGE_PROMPT_VERSION).toMatch(/^gap\.triage\.v1#[0-9a-f]{8}$/);
-    expect(FINAL_PROMPT_VERSION).toMatch(/^gap\.final\.v2#[0-9a-f]{8}$/);
+    expect(FINAL_PROMPT_VERSION).toMatch(/^gap\.final\.v3#[0-9a-f]{8}$/);
     expect(TriageSchema.safeParse({ candidates: [{ number: 1, verdict: "plausible", reason: "x" }] }).success).toBe(true);
     expect(FinalSchema.safeParse(finalAnswer()).success).toBe(true);
   });
@@ -573,7 +596,7 @@ describe("from confirmed pair to paired calls", () => {
   async function confirmedPair(): Promise<PairRow> {
     await saveCatalogue([K_FED, P_FED], policy);
     await refreshCandidates();
-    fakeAi((req) => (isTriage(req) ? { parsed: { candidates: [{ number: 1, verdict: "plausible", reason: "ok" }] } } : { parsed: finalAnswer({ residual_risk: "Kalshi can close early." }) }));
+    fakeAi((req) => (isTriage(req) ? { parsed: { candidates: [{ number: 1, verdict: "plausible", reason: "ok" }] } } : { parsed: finalAnswer() }));
     await runTriage(() => true);
     await runFinal(() => true);
     return (await activePairs())[0]!;
@@ -603,7 +626,7 @@ describe("from confirmed pair to paired calls", () => {
     expect(k!.fillContracts).toBe(p!.fillContracts);
     expect(k!.edgeAfterFees).toBeGreaterThanOrEqual(0.01);
     expect(k!.reasons).toMatch(/same question is priced differently/);
-    expect(k!.reasons).toMatch(/What could still go wrong: Kalshi can close early\./);
+    expect(k!.reasons).not.toMatch(/settle differently/); // a match under the one rule has no listed differences
     expect(k!.reasons).not.toContain("~");
     expect(k!.sources.map((s) => s.title)).toEqual(["Kalshi order book", "Polymarket US order book", `Match check number ${pair.decisionId}`]);
     expect(k!.snapshotReadAt.getTime()).toBe(kalshi.readAt.getTime());

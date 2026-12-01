@@ -8,13 +8,14 @@ import {
   calibrationBins,
   closingLineValue,
   entryPrice,
-  luckGroup,
+  groupKeys,
+  linkGroups,
   luckTest,
   type LuckCall,
 } from "@/rules/measures";
 
 const K = kalshiFeeTerms({ feeType: "quadratic", multiplier: 1 });
-const book: BookSettings = { ...DEFAULT_SETTINGS.book, positionDollars: 100, maxNewPerDay: 10 };
+const book: BookSettings = { ...DEFAULT_SETTINGS.book, positionDollars: 100, maxNewPerDay: 10, maxPerRelease: 0 };
 
 let nextId = 1;
 function call(over: Partial<CallRow> = {}): CallRow {
@@ -135,12 +136,23 @@ describe("luck test", () => {
     expect(r.verdict).toBe("too few separate events to tell");
   });
 
-  it("groups by release, then by station and day, then by event", () => {
+  it("links calls that share a release or an event into one group", () => {
     const base = { venue: "kalshi", marketId: "M", eventId: "E" };
-    expect(luckGroup({ ...base, extra: { releaseDay: "2026-12-10" } })).toBe("release 2026-12-10");
-    expect(luckGroup({ ...base, extra: { station: "KNYC", day: "2026-12-02" } })).toBe("station KNYC on 2026-12-02");
-    expect(luckGroup({ ...base, extra: {} })).toBe("event kalshi:E");
-    expect(luckGroup({ ...base, eventId: null, extra: {} })).toBe("event kalshi:M");
+    expect(groupKeys({ ...base, extra: { releaseDay: "2026-12-10" } })).toEqual(["event kalshi:E", "release 2026-12-10"]);
+    expect(groupKeys({ ...base, extra: { station: "KNYC", day: "2026-12-02" } })).toEqual(["event kalshi:E", "station KNYC on 2026-12-02"]);
+    expect(groupKeys({ ...base, eventId: null, extra: {} })).toEqual(["event kalshi:M"]);
+    const g = linkGroups([
+      { id: 1, keys: ["event kalshi:KXCPI-26NOV", "release 2026-12-10"] }, // CPI rung
+      { id: 2, keys: ["event kalshi:KXCPICORE-26NOV", "release 2026-12-10"] }, // core CPI, same release
+      { id: 3, keys: ["event kalshi:KXCPICORE-26NOV"] }, // a news call on the core CPI event
+      { id: 4, keys: ["event kalshi:KXU3-26DEC", "release 2027-01-08"] },
+      { id: 5, keys: ["event polyus:other"] },
+    ]);
+    expect(g.get(1)).toBe("release 2026-12-10");
+    expect(g.get(2)).toBe("release 2026-12-10");
+    expect(g.get(3)).toBe("release 2026-12-10"); // linked through its event
+    expect(g.get(4)).toBe("release 2027-01-08");
+    expect(g.get(5)).toBe("event polyus:other");
   });
 });
 
@@ -247,11 +259,26 @@ describe("book settings: cash, minimum edge, open positions", () => {
     expect(l.skipped.map((s) => s.reason)).toEqual(["too many positions open"]);
   });
 
+  it("caps the dollars open on one release, counting linked calls", () => {
+    const rel = { releaseDay: "2026-12-10" };
+    const a = call({ id: 241, marketId: "A", extra: rel });
+    const b = call({ id: 242, marketId: "B", extra: rel, madeAt: new Date("2026-12-01T16:00:00Z") });
+    const c = call({ id: 243, marketId: "C", extra: { releaseDay: "2026-12-11" }, madeAt: new Date("2026-12-01T17:00:00Z") });
+    const l = computeLedger([a, b, c], new Map(), { ...book, maxPerRelease: 150 });
+    expect(l.positions.map((p) => p.key)).toEqual(["call-241", "call-243"]);
+    expect(l.skipped.map((s) => [s.key, s.reason])).toEqual([["call-242", "cap for one release or event reached"]]);
+    expect(l.positions[0]!.groups).toEqual(["release 2026-12-10"]);
+    // Once the first position settles, the release has room again.
+    const later = call({ id: 244, marketId: "D", extra: rel, madeAt: new Date("2026-12-12T15:00:00Z") });
+    const l2 = computeLedger([a, later], new Map([["kalshi|A", res("yes", "2026-12-10T14:00:00Z")]]), { ...book, maxPerRelease: 150 });
+    expect(l2.positions).toHaveLength(2);
+  });
+
   it("never changes a call or its score when the book settings change", () => {
     const calls = [call({ id: 231, marketId: "A" }), call({ id: 232, marketId: "B", edgeAfterFees: 0.01 })];
     const r = new Map([["kalshi|A", res("yes")], ["kalshi|B", res("no")]]);
     const loose = computeLedger(calls, r, book);
-    const strict = computeLedger(calls, r, { ...book, startingCash: 100, minEdge: 0.05, maxOpen: 1 });
+    const strict = computeLedger(calls, r, { ...book, startingCash: 100, minEdge: 0.05, maxOpen: 1, maxPerRelease: 50 });
     expect(strict.calls.map((c) => [c.score, c.hit, c.referencePnl])).toEqual(loose.calls.map((c) => [c.score, c.hit, c.referencePnl]));
     expect(strict.desks.map((d) => [d.brierOurs, d.hitRate, d.luck])).toEqual(loose.desks.map((d) => [d.brierOurs, d.hitRate, d.luck]));
   });

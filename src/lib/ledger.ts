@@ -10,7 +10,8 @@ import {
   calibrationBins,
   closingLineValue,
   entryPrice,
-  luckGroup,
+  groupKeys,
+  linkGroups,
   luckTest,
   sideMid,
   sideWon,
@@ -80,7 +81,7 @@ export interface LedgerCall extends CallRow {
   moveSoFar: number | null;
   latestYesMid: number | null;
   latestReadAt: Date | null;
-  /** Calls in one group share one coin in the luck test. */
+  /** Calls in one group (one release, one event, or linked through them) share one coin in the luck test and one cap in the book. */
   luckGroup: string;
 }
 
@@ -106,6 +107,7 @@ export type SkipReason =
   | "already holding this market"
   | "edge below the book's minimum"
   | "too many positions open"
+  | "cap for one release or event reached"
   | "no fill at this size"
   | "not enough cash";
 
@@ -116,6 +118,8 @@ export interface Position {
   day: string;
   category: string;
   legs: PositionLeg[];
+  /** The release or event group(s) the position's calls belong to. */
+  groups: string[];
   cost: number;
   fees: number;
   status: "open" | "closed";
@@ -250,6 +254,9 @@ export function computeLedger(
   const repeatCount = new Map<number, number>();
   for (const c of ordered) if (c.repeatOf !== null) repeatCount.set(c.repeatOf, (repeatCount.get(c.repeatOf) ?? 0) + 1);
 
+  // Calls that rise and fall together (one release, one event): used by the luck test and the book's cap.
+  const groupOf = linkGroups(ordered.map((c) => ({ id: c.id, keys: groupKeys(c) })));
+
   // ---- 1. score every call on its own recorded numbers ----
   const ledgerCalls: LedgerCall[] = ordered.map((c) => {
     const resolution = resolutions.get(key(c.venue, c.marketId)) ?? null;
@@ -296,7 +303,7 @@ export function computeLedger(
       moveSoFar,
       latestYesMid: mk?.latest?.yesMid ?? null,
       latestReadAt: mk?.latest?.readAt ?? null,
-      luckGroup: luckGroup(c),
+      luckGroup: groupOf.get(c.id)!,
     };
   });
 
@@ -431,6 +438,19 @@ export function computeLedger(
       continue;
     }
     const outlay = round6(posLegs.reduce((s, l) => s + l.cost + l.fee, 0));
+    const groups = [...new Set(legs.map((l) => l.luckGroup))];
+    if (book.maxPerRelease > 0) {
+      const over = groups.some((g) => {
+        const atRisk = positions
+          .filter((p) => p.groups.includes(g) && (p.closedAt === null || p.closedAt.getTime() > t))
+          .reduce((s, p) => s + p.cost + p.fees, 0);
+        return atRisk + outlay > book.maxPerRelease + 1e-9;
+      });
+      if (over) {
+        skip("cap for one release or event reached");
+        continue;
+      }
+    }
     if (outlay > cash + 1e-9) {
       skip("not enough cash");
       continue;
@@ -442,6 +462,7 @@ export function computeLedger(
       day,
       category: first.category,
       legs: posLegs,
+      groups,
       cost: round6(posLegs.reduce((s, l) => s + l.cost, 0)),
       fees: round6(posLegs.reduce((s, l) => s + l.fee, 0)),
       status: "open",

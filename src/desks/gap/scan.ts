@@ -174,7 +174,7 @@ function reasonsText(x: PairQuote, a: GapAssessment): string {
       `(about $${g.lockedProfit.toFixed(2)} in all at the $${GAP_RULES.referenceStake} reference stake).`,
     `Our probability is the average of the two venues' mid prices: about ${pct(a.consensusYesKalshi)} that the Kalshi market resolves YES.`,
     `Why they are the same question: ${x.pair.summary}`,
-    x.pair.residualRisk && !/^none found/i.test(x.pair.residualRisk) ? `What could still go wrong: ${x.pair.residualRisk}` : "",
+    x.pair.residualRisk && !/^none found/i.test(x.pair.residualRisk) ? `Where the two could settle differently: ${x.pair.residualRisk}` : "",
   ]
     .filter(Boolean)
     .join(" ");
