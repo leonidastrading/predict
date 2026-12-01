@@ -91,6 +91,7 @@ export function HealthTable({ rows }: { rows: HealthView[] }) {
               <td className="small">
                 {r.last_error ? (
                   <>
+                    {r.status === "ok" && r.last_ok_at && r.last_error_at && r.last_ok_at > r.last_error_at && <strong>Fixed since. Earlier error: </strong>}
                     {r.last_error}
                     <div className="muted">{fmtET(r.last_error_at)}</div>
                   </>

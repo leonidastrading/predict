@@ -2,7 +2,7 @@ import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { statusOf } from "@/lib/callStatus";
 import { q } from "@/lib/db";
-import { currentForecasts, weatherForecastCount } from "@/lib/forecasts";
+import { CALL_FORECAST_SOURCES, currentForecasts, loggedOnlySummary, weatherForecastCount } from "@/lib/forecasts";
 import { recentNewsChecks } from "@/desks/news/desk";
 import { healthView } from "@/lib/health";
 import { buildLedger } from "@/lib/ledger";
@@ -39,6 +39,26 @@ const SOURCE_NAMES: Record<string, string> = {
   "clevelandfed.nowcast": "Cleveland Fed nowcast",
   "chicagofed.cflmi": "Chicago Fed labor indicators",
   "atlantafed.gdpnow": "Atlanta Fed GDPNow",
+  "nyfed.nowcast": "New York Fed Staff Nowcast",
+};
+/** Plain names for the sources that are logged only. */
+const LOGGED_NAMES: Record<string, string> = {
+  "odds.consensus": "Sportsbook odds (paper study only)",
+  "youtube.stats": "YouTube views and subscribers",
+  "crowd.metaculus": "Metaculus, matched to watched markets",
+  "crowd.predictit": "PredictIt, matched to watched markets",
+  "crowd.manifold": "Manifold, matched to watched markets",
+  "deribit.implied": "Deribit options-implied odds",
+  "wikipedia.pageviews": "Wikipedia pageviews",
+  "openmeteo.ensemble": "Open-Meteo ensemble temperatures",
+  "apple.charts": "App Store charts",
+  "google.trends": "Google trending searches",
+  "congress.bills": "Congress.gov bill actions",
+  "courtlistener.scotus": "Supreme Court opinions (CourtListener)",
+  "bluesky.search": "Bluesky posts",
+  "stocktwits.stream": "Stocktwits sentiment",
+  "atlantafed.mpt": "Atlanta Fed rate probabilities",
+  "atlantafed.gdpnow.history": "GDPNow past accuracy",
 };
 
 async function counts() {
@@ -57,12 +77,11 @@ async function counts() {
 }
 
 export default async function Home() {
-  const [rows, c, ledger, allForecasts, weatherCount, news] = await Promise.all([
-    healthView(), counts(), buildLedger(), currentForecasts(60), weatherForecastCount(), recentNewsChecks(12),
+  const [rows, c, ledger, forecasts, sentiment, weatherCount, loggedOnly, news] = await Promise.all([
+    healthView(), counts(), buildLedger(), currentForecasts(60, { sources: CALL_FORECAST_SOURCES }), currentForecasts(10, { sources: ["stocktwits.stream"] }),
+    weatherForecastCount(), loggedOnlySummary(), recentNewsChecks(12),
   ]);
   // Station weather forecasts run to hundreds of rows; they are counted here and listed in the forecasts download.
-  const forecasts = allForecasts.filter((f) => f.source !== "stocktwits.stream");
-  const sentiment = allForecasts.filter((f) => f.source === "stocktwits.stream");
   const today = etDay();
   const todays = ledger.calls.filter((x) => etDay(x.madeAt) === today).reverse();
   const firstCalls = todays.filter((x) => x.repeatOf === null);
@@ -223,6 +242,33 @@ export default async function Home() {
         {weatherCount > 0 && <> Also followed: {weatherCount} station temperature forecasts from the National Weather Service.</>}{" "}
         Everything logged is in the <a href="/api/export/forecasts">forecasts download</a> (CSV).
       </p>
+      {loggedOnly.length > 0 && (
+        <>
+          <h3>Also logged, last two days (no calls come from these yet)</h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>What each reading is</th>
+                  <th className="num">Items</th>
+                  <th>Last new reading</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loggedOnly.map((l) => (
+                  <tr key={l.source}>
+                    <td>{LOGGED_NAMES[l.source] ?? l.source}</td>
+                    <td className="small">{l.unit}</td>
+                    <td className="num">{l.items.toLocaleString("en-US")}</td>
+                    <td className="small">{fmtET(l.lastNewAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       {sentiment.length > 0 && (
         <p className="muted small">
           Online sentiment, logged only (no calls come from it yet):{" "}

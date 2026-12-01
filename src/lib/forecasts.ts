@@ -94,16 +94,39 @@ export async function latestForecast(source: string, subject: string, at: Date =
  * display. Station weather forecasts (one subject per station and day, so
  * hundreds) are left out unless asked for; they are counted separately.
  */
-export async function currentForecasts(limit = 200, opts: { days?: number; weather?: boolean } = {}): Promise<ForecastRow[]> {
+export async function currentForecasts(limit = 200, opts: { days?: number; weather?: boolean; sources?: readonly string[] } = {}): Promise<ForecastRow[]> {
   const rows = await q<DbRow>(
     `SELECT * FROM (
        SELECT DISTINCT ON (source, subject) * FROM forecasts
        WHERE first_seen_at > now() - make_interval(days => $2::int) AND ($3::boolean OR source <> 'nws.grid')
+         AND ($4::text[] IS NULL OR source = ANY($4::text[]))
        ORDER BY source, subject, id DESC
      ) x ORDER BY first_seen_at DESC LIMIT $1`,
-    [limit, opts.days ?? 30, opts.weather ?? false],
+    [limit, opts.days ?? 30, opts.weather ?? false, opts.sources ? [...opts.sources] : null],
   );
   return rows.map(toRow);
+}
+
+/** The published forecasts the desks make calls from; all are in percent. */
+export const CALL_FORECAST_SOURCES = ["clevelandfed.nowcast", "chicagofed.cflmi", "atlantafed.gdpnow", "nyfed.nowcast"] as const;
+
+export interface LoggedSourceLine {
+  source: string;
+  unit: string;
+  items: number;
+  lastNewAt: Date;
+}
+
+/** Everything else logged in the last `days` days (no calls come from it), one line per source. */
+export async function loggedOnlySummary(days = 2): Promise<LoggedSourceLine[]> {
+  const rows = await q<{ source: string; unit: string; items: string; last: Date }>(
+    `SELECT source, (array_agg(unit ORDER BY id DESC))[1] AS unit, count(DISTINCT subject)::text AS items, max(first_seen_at) AS last
+     FROM forecasts
+     WHERE first_seen_at > now() - make_interval(days => $1::int) AND source <> 'nws.grid' AND NOT (source = ANY($2::text[]))
+     GROUP BY source ORDER BY max(first_seen_at) DESC`,
+    [days, [...CALL_FORECAST_SOURCES]],
+  );
+  return rows.map((r) => ({ source: r.source, unit: r.unit, items: Number(r.items), lastNewAt: r.last }));
 }
 
 /** How many station-and-day weather forecasts have been logged in the last two days. */
