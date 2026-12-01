@@ -1,5 +1,6 @@
 import { q } from "@/lib/db";
 import { saveForecast } from "@/lib/forecasts";
+import { getJson } from "@/lib/http";
 import { logLine } from "@/lib/log";
 import { num } from "@/lib/num";
 import { runJob, type JobContext, type JobResult } from "@/jobs/runner";
@@ -120,6 +121,22 @@ export async function optionsJob(ctx: JobContext): Promise<JobResult> {
     });
     logged += 1;
     if (mid !== null) gaps.push({ id: r.market_id, implied: Math.round(imp.p * 1000) / 1000, mid: Math.round(mid * 1000) / 1000 });
+  }
+  // Alpaca options: first find out which underlyings its chain covers (index or ETF), so the stock-index odds can be built on what is there.
+  const alpaca: Record<string, number | string> = {};
+  if (process.env.ALPACA_API_KEY_ID?.trim() && process.env.ALPACA_API_SECRET_KEY?.trim()) {
+    for (const sym of ["SPX", "NDX", "SPY", "QQQ"]) {
+      try {
+        const j = await getJson<{ snapshots?: Record<string, unknown> }>(
+          `https://data.alpaca.markets/v1beta1/options/snapshots/${sym}?limit=5`,
+          { ...opts, headers: { "APCA-API-KEY-ID": process.env.ALPACA_API_KEY_ID.trim(), "APCA-API-SECRET-KEY": process.env.ALPACA_API_SECRET_KEY.trim() } },
+        );
+        alpaca[sym] = Object.keys(j.snapshots ?? {}).length;
+      } catch (e) {
+        alpaca[sym] = e instanceof Error ? e.message.slice(0, 160) : String(e);
+      }
+    }
+    logLine({ alpacaOptionsCoverage: alpaca });
   }
   const widest = gaps.sort((a, b) => Math.abs(b.implied - b.mid) - Math.abs(a.implied - a.mid)).slice(0, 5);
   logLine({ optionsImplied: { markets: rows.length, logged, widest } });
