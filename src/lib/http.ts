@@ -34,6 +34,8 @@ export interface GetOptions {
   deadline?: number;
   /** Called on each retry so the caller can count or log it. */
   onRetry?: (info: { status: number | null; attempt: number; waitMs: number }) => void;
+  /** Called with the response headers of a successful read (for quota headers). */
+  onHeaders?: (headers: Headers) => void;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -68,7 +70,10 @@ async function get<T>(url: string, opts: GetOptions, accept: string, read: (res:
         cache: "no-store",
       });
       status = res.status;
-      if (res.ok) return await read(res);
+      if (res.ok) {
+        opts.onHeaders?.(res.headers);
+        return await read(res);
+      }
       const body = await res.text().catch(() => "");
       const retryable = res.status === 429 || res.status >= 500;
       if (!retryable || attempt >= retries) throw new HttpError(res.status, url, body);

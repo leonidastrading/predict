@@ -64,6 +64,10 @@
     {
       "path": "/api/cron/crowds",
       "schedule": "36 * * * *"
+    },
+    {
+      "path": "/api/cron/keyed",
+      "schedule": "22 * * * *"
     }
   ]
 }

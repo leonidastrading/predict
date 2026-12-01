@@ -67,11 +67,8 @@ export function matchCrowd(ours: { key: string; text: string }[], crowd: CrowdQu
   return out;
 }
 
-export async function crowdsJob(ctx: JobContext): Promise<JobResult> {
-  const last = typeof ctx.state.lastRunAt === "number" ? ctx.state.lastRunAt : 0;
-  if (Date.now() - last < CROWD_RULES.everyHours * 3600_000) return { outcome: "skipped", processed: 0, note: "read in the last 6 hours" };
-  await ctx.saveState({ lastRunAt: Date.now() });
-  const opts = { deadline: ctx.deadline - 3000, onRetry: ctx.onRetry, retries: 1 };
+/** Watched open markets as text to match, with each one's current mid when two-sided. */
+export async function loadWatchedForCrowds(): Promise<{ docs: { key: string; text: string }[]; mids: Map<string, number | null> }> {
   const ours = await q<Ours>(
     `SELECT m.venue, m.market_id, v.title, v.subtitle, s.yes_bid, s.yes_ask
      FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
@@ -84,6 +81,15 @@ export async function crowdsJob(ctx: JobContext): Promise<JobResult> {
     const a = num(o.yes_ask);
     return [`${o.venue}:${o.market_id}`, b !== null && a !== null && b > 0 && a < 1 ? (b + a) / 2 : null];
   }));
+  return { docs, mids };
+}
+
+export async function crowdsJob(ctx: JobContext): Promise<JobResult> {
+  const last = typeof ctx.state.lastRunAt === "number" ? ctx.state.lastRunAt : 0;
+  if (Date.now() - last < CROWD_RULES.everyHours * 3600_000) return { outcome: "skipped", processed: 0, note: "read in the last 6 hours" };
+  await ctx.saveState({ lastRunAt: Date.now() });
+  const opts = { deadline: ctx.deadline - 3000, onRetry: ctx.onRetry, retries: 1 };
+  const { docs, mids } = await loadWatchedForCrowds();
   const errors: string[] = [];
   const crowd: Record<string, CrowdQuestion[]> = { predictit: [], manifold: [] };
   try {

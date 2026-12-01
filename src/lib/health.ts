@@ -50,6 +50,15 @@ export const SOURCE_LABELS: Record<string, string> = {
   "options.deribit": "Deribit options-implied odds for bitcoin and ether markets (logged only)",
   "crowds.consensus": "Other forecasters (PredictIt, Manifold) matched to watched markets (logged only)",
   "fees.polyus": "Polymarket US fee model against real fills (not checkable: no fee on trade records)",
+  "keyed.bea": "BEA: GDP as published (needs BEA_API_KEY)",
+  "keyed.census": "Census: advance monthly retail sales (needs CENSUS_API_KEY)",
+  "keyed.eia": "EIA: weekly gasoline price and daily WTI oil price (needs EIA_API_KEY)",
+  "keyed.noaa": "NOAA daily station highs and lows, checked against the Weather Service reports (needs NOAA_CDO_TOKEN)",
+  "keyed.metaculus": "Metaculus community forecasts matched to watched markets (needs METACULUS_API_TOKEN)",
+  "keyed.congress": "Congress.gov: bills with new actions (needs DATA_GOV_API_KEY)",
+  "keyed.courtlistener": "CourtListener: new Supreme Court opinions (needs COURTLISTENER_API_TOKEN)",
+  "keyed.youtube": "YouTube view counts for videos named in market rules (needs YOUTUBE_API_KEY)",
+  "keyed.odds": "Sportsbook odds, paper study only (needs ODDS_API_KEY)",
   ai: "AI model calls",
 };
 
@@ -133,6 +142,15 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "options.deribit": 3 * 60,
   "crowds.consensus": 8 * 60,
   "fees.polyus": 26 * 60,
+  "keyed.bea": 8 * 60,
+  "keyed.census": 8 * 60,
+  "keyed.eia": 8 * 60,
+  "keyed.noaa": 8 * 60,
+  "keyed.metaculus": 8 * 60,
+  "keyed.congress": 8 * 60,
+  "keyed.courtlistener": 14 * 60,
+  "keyed.youtube": 8 * 60,
+  "keyed.odds": 26 * 60,
 };
 
 export interface HealthView extends HealthRow {

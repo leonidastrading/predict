@@ -12,6 +12,7 @@ import { runFees } from "@/jobs/fees";
 import { runOfficial } from "@/jobs/official";
 import { runOptions } from "@/jobs/options";
 import { runCrowds } from "@/jobs/crowds";
+import { runKeyed } from "@/jobs/keyed";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 import { runWeather } from "@/jobs/weather";
@@ -37,6 +38,7 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   official: runOfficial,
   options: runOptions,
   crowds: runCrowds,
+  keyed: runKeyed,
 };
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string }> }) {
