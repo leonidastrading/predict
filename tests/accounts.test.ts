@@ -59,6 +59,7 @@ describe("reading a Kalshi key pasted into Vercel", () => {
       expect(kalshiKeyFrom(pem.replace(/\n/g, " ")).asymmetricKeyType).toBe("rsa");
       const bare = pem.replace(/-----[A-Z ]+-----/g, "").trim();
       expect(kalshiKeyFrom(bare).asymmetricKeyType).toBe("rsa");
+      expect(kalshiKeyFrom(`"${pem.replace(/\n/g, " ")}"`).asymmetricKeyType).toBe("rsa");
     }
     const ed = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     expect(kalshiKeyFrom(ed.replace(/\n/g, " ")).asymmetricKeyType).toBe("ed25519");

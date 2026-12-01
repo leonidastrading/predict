@@ -29,7 +29,8 @@ export const POLYUS_API = "https://api.polymarket.us";
 
 /** A PEM pasted into an environment variable may carry literal "\n" instead of line breaks. */
 export function readPem(text: string): string {
-  const t = text.trim();
+  // Quote marks around the whole value are a common side effect of copying.
+  const t = text.trim().replace(/^["']+|["']+$/g, "").trim();
   return t.includes("\\n") ? t.replace(/\\n/g, "\n") : t;
 }
 
