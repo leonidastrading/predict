@@ -28,6 +28,8 @@ export async function weatherJob(ctx: JobContext): Promise<JobResult> {
     stations: reads.stations,
     forecastsRead: reads.forecastsRead,
     newOrChanged: reads.forecastsNew,
+    ensembleDaysRead: reads.ensembleRead,
+    ensembleNewOrChanged: reads.ensembleNew,
     climateReportsRead: reads.reportsRead,
     newReadings: reads.readingsNew,
     errors: reads.errors.length,

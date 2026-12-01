@@ -25,6 +25,8 @@ export const WEATHER_RULES = {
   sourceMaxSilenceHours: 6,
   /** Temperatures are reported in whole degrees Fahrenheit. */
   step: 1,
+  /** The Open-Meteo ensemble is used only with at least this many members for the day. */
+  minEnsembleMembers: 20,
   callAgainWhenEstimateMovesBy: 0.05,
   repeatEveryMinutes: 60,
   /** Kalshi's daily temperature series, and where its rules name the station. */

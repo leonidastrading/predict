@@ -4,6 +4,7 @@ import { errorText } from "@/lib/health";
 import { OutOfTime, type GetOptions } from "@/lib/http";
 import { pct } from "@/lib/num";
 import { probFromTrackRecord, type Range } from "@/desks/data/model";
+import { ENSEMBLE_MODEL, OPEN_METEO_ENSEMBLE, ensembleProb, fetchEnsemble } from "@/sources/openmeteo";
 import { WEATHER_RULES } from "@/desks/data/weatherRules";
 import { callCandidates, type Candidate, type SideChoice } from "@/desks/single";
 import {
@@ -174,6 +175,9 @@ export interface WeatherReads {
   stations: number;
   forecastsRead: number;
   forecastsNew: number;
+  /** Open-Meteo ensemble days read, and how many were new or changed. */
+  ensembleRead: number;
+  ensembleNew: number;
   reportsRead: number;
   readingsNew: number;
   errors: string[];
@@ -187,7 +191,7 @@ const DAY_MS = 86_400_000;
  * run are taken first next time. A failure is recorded and the rest carry on.
  */
 export async function readWeather(state: WeatherState, stationIds: string[], opts: GetOptions, hasTime: () => boolean, now: number = Date.now()): Promise<WeatherReads> {
-  const out: WeatherReads = { stations: stationIds.length, forecastsRead: 0, forecastsNew: 0, reportsRead: 0, readingsNew: 0, errors: [] };
+  const out: WeatherReads = { stations: stationIds.length, forecastsRead: 0, forecastsNew: 0, ensembleRead: 0, ensembleNew: 0, reportsRead: 0, readingsNew: 0, errors: [] };
   const fail = (e: unknown, what: string) => {
     if (e instanceof OutOfTime) throw e;
     out.errors.push(`${what}: ${errorText(e)}`);
@@ -234,6 +238,31 @@ export async function readWeather(state: WeatherState, stationIds: string[], opt
         st.forecastOkAt = Date.now();
       } catch (e) {
         fail(e, `forecast for ${id}`);
+      }
+      // The second input: every Open-Meteo ensemble member at the station's own position and local day.
+      try {
+        const ens = await fetchEnsemble(info.lat, info.lon, info.timeZone, WEATHER_RULES.daysAhead + 1, opts);
+        const today = localDay(new Date(now), info.timeZone);
+        for (const d of ens) {
+          if (d.day < today) continue;
+          for (const kind of ["tmax", "tmin"] as const) {
+            const members = d[kind].map((x) => Math.round(x * 10) / 10);
+            if (members.length === 0) continue;
+            out.ensembleRead += 1;
+            const r = await saveForecast({
+              source: "openmeteo.ensemble",
+              subject: `wx.${kind}:${id}:${d.day}`,
+              value: Math.round((members.reduce((a, b) => a + b, 0) / members.length) * 10) / 10,
+              unit: "degrees Fahrenheit (ensemble mean)",
+              detail: { station: id, model: ENSEMBLE_MODEL, members },
+              url: OPEN_METEO_ENSEMBLE,
+              sourceTime: null,
+            });
+            if (r.isNew) out.ensembleNew += 1;
+          }
+        }
+      } catch (e) {
+        fail(e, `ensemble for ${id}`);
       }
     }
     if (!st.reportsTriedAt || now - st.reportsTriedAt >= WEATHER_RULES.reportsEveryMinutes * 60_000) {
@@ -391,7 +420,14 @@ export async function scanWeather(
       note(`still building the forecast's track record (${WEATHER_RULES.minHistory} station-days needed)`);
       continue;
     }
-    const r = probFromTrackRecord(f.value, errors, t.range, WEATHER_RULES.step);
+    const nws = probFromTrackRecord(f.value, errors, t.range, WEATHER_RULES.step);
+    // The ensemble, when on file: the share of members in the range. The estimate is the average of the two inputs.
+    const ek = `ens|${t.subject}`;
+    if (!forecasts.has(ek)) forecasts.set(ek, await latestForecast("openmeteo.ensemble", t.subject, now));
+    const ef = forecasts.get(ek);
+    const members = Array.isArray(ef?.detail.members) ? (ef!.detail.members as number[]) : [];
+    const ens = members.length >= WEATHER_RULES.minEnsembleMembers ? ensembleProb(members, t.range) : null;
+    const r = { ...nws, p: ens ? (nws.p + ens.p) / 2 : nws.p, nwsP: nws.p, ens, ensembleForecastId: ef?.id ?? null };
     out.estimated += 1;
     cands.push({
       target: e.market,
@@ -404,8 +440,11 @@ export async function scanWeather(
         sources: [{ title: `National Weather Service forecast for ${info.name}, ${t.kind === "tmax" ? "high" : "low"} on ${t.day}`, url: f.url, firstSeenAt: f.firstSeenAt.toISOString() }],
         extra: {
           subject: t.subject, station: t.stationId, kind: t.kind, day: t.day, range: t.range, needs: t.needs, settledBy: t.settledBy,
-          forecastId: f.id, forecastValue: f.value, forecastFirstSeenAt: f.firstSeenAt.toISOString(), leadHours, method: "track record",
-          hits: r.hits, stationDays: r.n, minEdge: WEATHER_RULES.minEdgePerContract, referenceStake: WEATHER_RULES.referenceStake,
+          forecastId: f.id, forecastValue: f.value, forecastFirstSeenAt: f.firstSeenAt.toISOString(), leadHours,
+          method: r.ens ? "track record and ensemble" : "track record",
+          hits: r.hits, stationDays: r.n, nwsProb: Math.round(r.nwsP * 1e4) / 1e4,
+          ensembleProb: r.ens ? Math.round(r.ens.p * 1e4) / 1e4 : null, ensembleInRange: r.ens?.inRange ?? null, ensembleMembers: r.ens?.n ?? null,
+          ensembleForecastId: r.ensembleForecastId, minEdge: WEATHER_RULES.minEdgePerContract, referenceStake: WEATHER_RULES.referenceStake,
         },
       }),
     });

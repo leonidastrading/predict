@@ -55,8 +55,11 @@ export function rulesManifest() {
          */
         method: 2,
       },
-      /** Bump "method" when the reading of weather terms or forecasts changes (desks/data/weather.ts, sources/nws.ts). */
-      weather: { rules: WEATHER_RULES, method: 1 },
+      /**
+       * Bump "method" when the reading of weather terms or forecasts changes (desks/data/weather.ts, sources/nws.ts).
+       * 2: the Open-Meteo ensemble (share of members in the range) averaged with the NWS forecast's track record.
+       */
+      weather: { rules: WEATHER_RULES, method: 2 },
       baselines: { rules: BASE_RULES, desks: BASE_DESKS, method: 1 },
       /**
        * Bump "method" when the matching or the reading-to-call steps in desks/news change.
