@@ -1,3 +1,4 @@
+import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -46,7 +47,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
         <Link href={`/markets/${c.venue}/${encodeURIComponent(c.marketId)}`} className="mono">
           {c.marketId}
         </Link>{" "}
-        · desk: {c.desk} · made {fmtET(c.madeAt)} · <span className={`chip ${st.tone}`}>{st.text}</span>{" "}
+        · desk: {deskLabel(c.desk)} · made {fmtET(c.madeAt)} · <span className={`chip ${st.tone}`}>{st.text}</span>{" "}
         {c.trial && <span className="chip">trial (rules not frozen)</span>}
       </p>
       {c.repeatOf !== null && (

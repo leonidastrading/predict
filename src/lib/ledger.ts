@@ -6,6 +6,7 @@ import { GAP_RULES, lockedGap } from "@/rules/gap";
 import { paperBuy, type BookView } from "@/rules/fill";
 import { payoutPerContract, scoreCall, type CallScore } from "@/rules/scoring";
 import { RULES_FROZEN } from "@/rules/version";
+import { isBaselineDesk } from "@/desks/base/rules";
 
 // THE LEDGER. Every page and every export reads this one computation, so the
 // numbers can never disagree. It is a pure function of three things:
@@ -82,6 +83,8 @@ export interface SkippedIdea {
 
 export interface DeskLine {
   desk: string;
+  /** A no-skill benchmark: scored like any desk, never part of the paper book. */
+  baseline: boolean;
   calls: number;
   repeats: number;
   scored: number;
@@ -92,6 +95,15 @@ export interface DeskLine {
   logLossOurs: number | null;
   logLossMarket: number | null;
   beatMarket: number | null;
+  /**
+   * Every call taken at the fill logged on it (the desk's reference stake),
+   * whatever the paper-book settings say. This is the like-for-like number
+   * for comparing desks with each other and with the baselines.
+   */
+  refResolved: number;
+  refStaked: number;
+  refPnl: number;
+  /** The same desk inside the paper book, under the current book settings. */
   positionsOpen: number;
   positionsClosed: number;
   staked: number;
@@ -114,6 +126,11 @@ export interface Ledger {
   skipped: SkippedIdea[];
   desks: DeskLine[];
   equity: EquityPoint[];
+  /**
+   * For each baseline: the running profit or loss of every resolved call at
+   * its logged fill, in the order the results came in.
+   */
+  benchmarks: { desk: string; equity: EquityPoint[] }[];
   totals: { calls: number; scored: number; open: number; closed: number; pnl: number; fees: number; staked: number };
 }
 
@@ -158,6 +175,7 @@ export function computeLedger(
   const ideas = new Map<string, LedgerCall[]>();
   for (const c of ledgerCalls) {
     if (c.repeatOf !== null) continue; // a repeat is counted, never traded again
+    if (isBaselineDesk(c.desk)) continue; // a benchmark, not an idea: it never takes a place in the book
     const k = c.groupId ?? `call-${c.id}`;
     const list = ideas.get(k) ?? [];
     list.push(c);
@@ -295,8 +313,10 @@ export function computeLedger(
     }
     const ps = positions.filter((p) => p.desk === desk);
     const closed = ps.filter((p) => p.status === "closed");
+    const ref = cs.filter((c) => c.referencePnl !== null);
     return {
       desk,
+      baseline: isBaselineDesk(desk),
       calls: cs.length,
       repeats: cs.filter((c) => c.repeatOf !== null).length,
       scored: scored.length,
@@ -307,6 +327,9 @@ export function computeLedger(
       logLossOurs: mean(scored.map((c) => c.score.logLossOurs!)),
       logLossMarket: mean(scored.map((c) => c.score.logLossMarket!)),
       beatMarket: scored.length ? scored.filter((c) => c.score.beatMarket).length / scored.length : null,
+      refResolved: ref.length,
+      refStaked: round6(ref.reduce((s, c) => s + c.fillCost + c.fillFee, 0)),
+      refPnl: round6(ref.reduce((s, c) => s + (c.referencePnl ?? 0), 0)),
       positionsOpen: ps.length - closed.length,
       positionsClosed: closed.length,
       staked: round6(ps.reduce((s, p) => s + p.cost + p.fees, 0)),
@@ -324,6 +347,21 @@ export function computeLedger(
     return { at: p.closedAt!, pnl: p.pnl ?? 0, cumulative: running, positionKey: p.key };
   });
 
+  const benchmarks = deskNames.filter(isBaselineDesk).map((desk) => {
+    const done = ledgerCalls
+      .filter((c) => c.desk === desk && c.referencePnl !== null && c.resolution)
+      .map((c) => ({ at: c.resolution!.resolvedAt ?? c.resolution!.seenAt, pnl: c.referencePnl!, key: `call-${c.id}` }))
+      .sort((a, b) => a.at.getTime() - b.at.getTime());
+    let sum = 0;
+    return {
+      desk,
+      equity: done.map((d) => {
+        sum = round6(sum + d.pnl);
+        return { at: d.at, pnl: d.pnl, cumulative: sum, positionKey: d.key };
+      }),
+    };
+  });
+
   return {
     asOf,
     book,
@@ -332,6 +370,7 @@ export function computeLedger(
     skipped,
     desks,
     equity,
+    benchmarks,
     totals: {
       calls: ledgerCalls.length,
       scored: ledgerCalls.filter((c) => c.score.scored).length,

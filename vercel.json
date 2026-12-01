@@ -28,6 +28,14 @@
     {
       "path": "/api/cron/pairs",
       "schedule": "4-59/10 * * * *"
+    },
+    {
+      "path": "/api/cron/data",
+      "schedule": "6-59/10 * * * *"
+    },
+    {
+      "path": "/api/cron/baselines",
+      "schedule": "9-59/20 * * * *"
     }
   ]
 }

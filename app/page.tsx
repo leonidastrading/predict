@@ -1,14 +1,35 @@
+import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { statusOf } from "@/lib/callStatus";
 import { q } from "@/lib/db";
+import { currentForecasts } from "@/lib/forecasts";
 import { healthView } from "@/lib/health";
 import { buildLedger } from "@/lib/ledger";
 import { pct, usd } from "@/lib/num";
 import { etDay, fmtET } from "@/lib/time";
 import { DownBanner, HealthTable } from "@/components/HealthPanel";
+import { periodLabel } from "@/desks/data/desk";
 import { VENUE_LABEL, type Venue } from "@/venues/types";
 
 export const dynamic = "force-dynamic";
+
+const FORECAST_NAMES: Record<string, string> = {
+  "us.cpi.mom": "CPI, change over the month",
+  "us.cpi.yoy": "CPI, change over twelve months",
+  "us.corecpi.mom": "Core CPI, change over the month",
+  "us.corecpi.yoy": "Core CPI, change over twelve months",
+  "us.pce.mom": "PCE prices, change over the month",
+  "us.pce.yoy": "PCE prices, change over twelve months",
+  "us.corepce.mom": "Core PCE prices, change over the month",
+  "us.corepce.yoy": "Core PCE prices, change over twelve months",
+  "us.unrate": "Unemployment rate",
+  "us.gdp.saar": "Real GDP growth, annual rate",
+};
+const SOURCE_NAMES: Record<string, string> = {
+  "clevelandfed.nowcast": "Cleveland Fed nowcast",
+  "chicagofed.cflmi": "Chicago Fed labor indicators",
+  "atlantafed.gdpnow": "Atlanta Fed GDPNow",
+};
 
 async function counts() {
   const [m] = await q<{ total: string; mi: string; watched: string; sports: string }>(
@@ -26,10 +47,13 @@ async function counts() {
 }
 
 export default async function Home() {
-  const [rows, c, ledger] = await Promise.all([healthView(), counts(), buildLedger()]);
+  const [rows, c, ledger, forecasts] = await Promise.all([healthView(), counts(), buildLedger(), currentForecasts(40)]);
   const today = etDay();
   const todays = ledger.calls.filter((x) => etDay(x.madeAt) === today).reverse();
   const firstCalls = todays.filter((x) => x.repeatOf === null);
+  const byDesk = new Map<string, number>();
+  for (const x of firstCalls) byDesk.set(x.desk, (byDesk.get(x.desk) ?? 0) + 1);
+  const SHOWN = 25;
   const open = ledger.positions.filter((p) => p.status === "open").sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime());
   return (
     <>
@@ -40,13 +64,21 @@ export default async function Home() {
       {todays.length === 0 ? (
         <div className="note muted">
           No calls today. The cross-venue gap desk writes a call when a confirmed pair shows a gap after both venues&apos;
-          fees. See <Link href="/gaps">Gaps</Link> for what it is watching.
+          fees (see <Link href="/gaps">Gaps</Link>). The data and forecasts desk writes one when a public forecast puts a
+          market&apos;s chance well away from its price. The baselines draw their daily sample after 10 AM ET.
         </div>
       ) : (
         <>
           <p className="small muted">
             {firstCalls.length} new call{firstCalls.length === 1 ? "" : "s"} and {todays.length - firstCalls.length} repeat
-            {todays.length - firstCalls.length === 1 ? "" : "s"} today. Repeats are counted but scored once.
+            {todays.length - firstCalls.length === 1 ? "" : "s"} today. Repeats are counted but scored once. By desk:{" "}
+            {[...byDesk.entries()].map(([d, n]) => `${deskLabel(d)} ${n}`).join("; ")}.
+            {firstCalls.length > SHOWN && (
+              <>
+                {" "}
+                The latest {SHOWN} are shown; <Link href="/calls">all calls</Link>.
+              </>
+            )}
           </p>
           <div className="table-wrap">
             <table>
@@ -62,14 +94,14 @@ export default async function Home() {
                 </tr>
               </thead>
               <tbody>
-                {firstCalls.slice(0, 40).map((x) => {
+                {firstCalls.slice(0, SHOWN).map((x) => {
                   const st = statusOf(x);
                   return (
                     <tr key={x.id}>
                       <td className="small">
                         <Link href={`/calls/${x.id}`}>{fmtET(x.madeAt)}</Link>
                       </td>
-                      <td>{x.desk}</td>
+                      <td>{deskLabel(x.desk)}</td>
                       <td>
                         {x.title}
                         <div className="muted small">{VENUE_LABEL[x.venue]}</div>
@@ -107,7 +139,7 @@ export default async function Home() {
               {open.slice(0, 40).map((p) => (
                 <tr key={p.key}>
                   <td className="small">{fmtET(p.openedAt)}</td>
-                  <td>{p.desk}</td>
+                  <td>{deskLabel(p.desk)}</td>
                   <td className="small">
                     {p.legs.map((leg) => (
                       <div key={leg.callId}>
@@ -128,6 +160,51 @@ export default async function Home() {
       )}
       <p className="muted small">
         Paper only. Closed positions and scores are on the <Link href="/scoreboard">Scoreboard</Link>.
+      </p>
+
+      <h2>Public forecasts being followed</h2>
+      {forecasts.length === 0 ? (
+        <div className="note muted">None read yet. They are read within the hour and logged the moment they are first seen.</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>What</th>
+                <th>For</th>
+                <th className="num">Forecast</th>
+                <th>Source</th>
+                <th>First seen with this value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {forecasts.map((f) => {
+                const [indicator = "", period = ""] = f.subject.split(":");
+                return (
+                  <tr key={f.id}>
+                    <td>{FORECAST_NAMES[indicator] ?? indicator}</td>
+                    <td>{periodLabel(period)}</td>
+                    <td className="num">{f.value === null ? "none" : `${f.value.toFixed(2)}%`}</td>
+                    <td className="small">
+                      {f.url ? (
+                        <a href={f.url} rel="noreferrer" target="_blank">
+                          {SOURCE_NAMES[f.source] ?? f.source}
+                        </a>
+                      ) : (
+                        (SOURCE_NAMES[f.source] ?? f.source)
+                      )}
+                    </td>
+                    <td className="small">{fmtET(f.firstSeenAt)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">
+        These are other people&apos;s public estimates, not results. A call may only use a forecast that had already
+        been logged here when the call was made.
       </p>
 
       <h2>Data being logged</h2>

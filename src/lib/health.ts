@@ -30,6 +30,11 @@ export const SOURCE_LABELS: Record<string, string> = {
   "job.watchlist": "Watch list picker",
   "gap.matching": "Cross-venue matching (AI check of candidate pairs)",
   "gap.scan": "Cross-venue gap scan (confirmed pairs)",
+  "data.clevelandfed": "Cleveland Fed inflation nowcast",
+  "data.chicagofed": "Chicago Fed unemployment forecast",
+  "data.gdpnow": "Atlanta Fed GDPNow estimate",
+  "data.desk": "Data and forecasts desk (calls from public forecasts)",
+  "base.desks": "Baselines (always the market, long-shot fade, random pick)",
   ai: "AI model calls",
 };
 
@@ -93,6 +98,11 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "job.watchlist": 180,
   "gap.matching": 45,
   "gap.scan": 30,
+  "data.clevelandfed": 180,
+  "data.chicagofed": 120,
+  "data.gdpnow": 120,
+  "data.desk": 45,
+  "base.desks": 90,
 };
 
 export interface HealthView extends HealthRow {

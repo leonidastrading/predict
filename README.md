@@ -21,6 +21,23 @@ Research, not advice.
   `https://gateway.polymarket.us`, account data at `https://api.polymarket.us`
   (docs.polymarket.us)
 
+## Public forecasts (checked against the live sources, 2026-12-01)
+
+No key is needed for any of these. Each one is logged the moment it is first
+seen (`forecasts` table, append-only), and a call may only use a forecast that
+had already been logged when the call was made.
+
+- Cleveland Fed Inflation Nowcasting: the two data files its own page loads
+  (`src/sources/clevelandfed.ts`). Used for CPI, core CPI and core PCE.
+- Chicago Fed Labor Market Indicators: its data index, data file and estimate
+  table (`src/sources/chicagofed.ts`). Used for the unemployment rate.
+- Atlanta Fed GDPNow: its RSS feed (`src/sources/gdpnow.ts`). Used for GDP.
+
+Not built, and why: CME FedWatch has no public data feed (its site refuses
+automated reads), there is no public nowcast for payrolls, and BLS's own API
+refuses unregistered callers from shared addresses. Weather (National Weather
+Service) is planned next: it needs its own forecast-error history first.
+
 ## Jobs (Vercel Cron, see `vercel.json`)
 
 | Job | Every | What |
@@ -33,7 +50,10 @@ Research, not advice.
 | `pairs` | 10 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. The careful check is asked first about the pairs whose quoted prices leave the most room for a gap, and is asked once per pair of events: other rungs of the same ladder (or names on the same list) take its answer when code can show their wording is identical apart from the outcome (`src/desks/gap/family.ts`). A match counts only under the careful-check prompt in force; older matches are checked again. |
 | `gap-scan` | 5 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
 
-Each job has a 40-second budget, saves its place, and continues next run.
+| `data` | 10 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
+| `baselines` | 20 min | Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs the three no-skill baselines on it. Later runs the same day only carry on if the first was cut short. |
+
+Each job has a 40-second budget (60 for `data`, 150 for `pairs`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
 each run writes a one-line summary to the Vercel logs (counts and errors).
@@ -57,6 +77,21 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   both AI prompts. `src/rules/version.ts` fingerprints all of it; every call
   and pair decision records the version it was made under. The rules are not
   frozen yet, so every call is a trial.
+- Desks. Each is scored on its own line.
+  - `gap`: cross-venue gaps (`src/desks/gap`, `src/rules/gap.ts`).
+  - `data.inflation`, `data.jobs`, `data.gdp`: public forecasts against the
+    market (`src/desks/data`). `terms.ts` reads what each market needs from the
+    venue's own fields with strict patterns and skips, with the reason, anything
+    it cannot read exactly. `model.ts` turns a forecast into a probability:
+    inflation from how far off the nowcast was at the same distance from each
+    past release, unemployment from the percentiles the source publishes, GDP
+    from the source's published track record. No call is made on a release day
+    or after it. A market is called once per view: again only when our own
+    estimate has moved.
+  - `base.market`, `base.longshot`, `base.random`: the baselines
+    (`src/desks/base`). They take the market's own price as their probability
+    and differ only in the side they buy. They are scored but never take a
+    place in the paper book.
 - `src/lib/calls.ts` is the only place a call is written. It refuses a price
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.

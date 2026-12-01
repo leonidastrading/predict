@@ -161,11 +161,24 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     return csvResponse(`book-${day}.csv`, toCsv(cols, rows));
   }
 
+  if (kind === "forecasts") {
+    // Every public forecast as first seen, oldest first. The error history a forecast carried is in "detail".
+    const rows = await q(
+      `SELECT id AS forecast_id, source, subject, value, unit, source_time, first_seen_at, url, detail
+       FROM forecasts ORDER BY id LIMIT 50000`,
+    );
+    const out = rows.map((r) => ({ ...r, first_seen_at_et: fmtET(r.first_seen_at as Date) }));
+    return csvResponse(
+      `forecasts-${day}.csv`,
+      toCsv(["forecast_id", "source", "subject", "value", "unit", "source_time", "first_seen_at", "first_seen_at_et", "url", "detail"], out),
+    );
+  }
+
   if (kind === "pairs") {
     const rows = await q(
       `SELECT id AS decision_id, decided_at, kalshi_market_id, polyus_market_id, stage, verdict, polarity, same_outcome,
          same_outcome_why, same_rules, same_rules_why, same_deadline, same_deadline_why, residual_risk, summary,
-         candidate_score, ai_model, prompt_version, rules_version
+         candidate_score, ai_model, prompt_version, rules_version, inherited_from
        FROM pair_decisions ORDER BY id`,
     );
     return csvResponse(
@@ -174,7 +187,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
         [
           "decision_id", "decided_at", "kalshi_market_id", "polyus_market_id", "stage", "verdict", "polarity",
           "same_outcome", "same_outcome_why", "same_rules", "same_rules_why", "same_deadline", "same_deadline_why",
-          "residual_risk", "summary", "candidate_score", "ai_model", "prompt_version", "rules_version",
+          "residual_risk", "summary", "candidate_score", "ai_model", "prompt_version", "rules_version", "inherited_from",
         ],
         rows,
       ),

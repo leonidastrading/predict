@@ -36,6 +36,13 @@ export function etDay(v: Date | string | number = new Date()): string {
   return dayFmt.format(d);
 }
 
+const hourFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });
+
+/** Hour of the day in ET, 0 to 23. */
+export function etHour(v: Date | string | number = new Date()): number {
+  return Number(hourFmt.format(toDate(v) ?? new Date()));
+}
+
 /** Plain-language age: "about 5 minutes ago". Uses "about", never a tilde. */
 export function ago(v: Date | string | number | null | undefined, now: Date = new Date()): string {
   const d = toDate(v);

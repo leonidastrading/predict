@@ -1,14 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { checkCronAuth } from "@/lib/auth";
 import { errorText } from "@/lib/health";
+import { runBaselines } from "@/jobs/base";
 import { runBooks, runWatchlist } from "@/jobs/books";
 import { runKalshiCatalogue, runPolyCatalogue } from "@/jobs/catalogue";
+import { runData } from "@/jobs/data";
 import { runGapScan, runPairs } from "@/jobs/gap";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 
 export const dynamic = "force-dynamic";
-// A ceiling, not a target: data jobs budget 40 seconds, the AI job 150.
+// A ceiling, not a target: data jobs budget 40 to 60 seconds, the AI job 150.
 export const maxDuration = 300;
 
 const JOBS: Record<string, () => Promise<JobRunSummary>> = {
@@ -19,6 +21,8 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   resolutions: runResolutions,
   pairs: runPairs,
   "gap-scan": runGapScan,
+  data: runData,
+  baselines: runBaselines,
 };
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string }> }) {

@@ -93,8 +93,21 @@ export async function refreshEventFeeChanges(opts: GetOptions): Promise<number> 
   return added;
 }
 
+/** Re-read Kalshi's event fee overrides at most hourly. Returns a problem to report, or null. */
+export async function keepFeeChangesFresh(state: { feeChangesAt?: number }, opts: GetOptions): Promise<string | null> {
+  if (state.feeChangesAt && Date.now() - state.feeChangesAt <= 3600_000) return null;
+  try {
+    await refreshEventFeeChanges(opts);
+    state.feeChangesAt = Date.now();
+    return null;
+  } catch (e) {
+    if (e instanceof OutOfTime) throw e;
+    return `Kalshi fee overrides: ${errorText(e)}`;
+  }
+}
+
 /** Kalshi fee terms for the scan: logged facts, or a direct read of the series when none are logged yet. */
-async function kalshiTermsFor(row: FeeRow | undefined, at: Date, opts: GetOptions): Promise<FeeTerms> {
+export async function kalshiTermsFor(row: FeeRow | undefined, at: Date, opts: GetOptions): Promise<FeeTerms> {
   const logged = await kalshiTermsLogged(row, at);
   if (logged.usable || !row?.series_id || logged.feeType) return logged;
   // The catalogue has not read this series yet. Read it now rather than guess.
@@ -254,16 +267,8 @@ export async function scanGaps(
   out.pairs = pairs.length;
   if (pairs.length === 0) return out;
 
-  // Kalshi's event fee overrides: re-read at most hourly.
-  if (!state.feeChangesAt || Date.now() - state.feeChangesAt > 3600_000) {
-    try {
-      await refreshEventFeeChanges(opts);
-      state.feeChangesAt = Date.now();
-    } catch (e) {
-      if (e instanceof OutOfTime) throw e;
-      out.errors.push(`Kalshi fee overrides: ${errorText(e)}`);
-    }
-  }
+  const feeProblem = await keepFeeChangesFresh(state, opts);
+  if (feeProblem) out.errors.push(feeProblem);
 
   const feeK = await feeRows("kalshi", pairs.map((p) => p.kalshiMarketId));
   const feeP = await feeRows("polyus", pairs.map((p) => p.polyusMarketId));

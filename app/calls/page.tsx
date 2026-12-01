@@ -1,3 +1,4 @@
+import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { statusOf } from "@/lib/callStatus";
 import { buildLedger } from "@/lib/ledger";
@@ -39,7 +40,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             <option value="">All desks</option>
             {desks.map((d) => (
               <option key={d} value={d}>
-                {d}
+                {deskLabel(d)}
               </option>
             ))}
           </select>
@@ -89,7 +90,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   <td className="small">
                     <Link href={`/calls/${c.id}`}>{fmtET(c.madeAt)}</Link>
                   </td>
-                  <td>{c.desk}</td>
+                  <td>{deskLabel(c.desk)}</td>
                   <td>
                     {c.title}
                     <div className="muted small">

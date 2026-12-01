@@ -8,6 +8,8 @@
 // no matter which page or job computes it.
 
 import { contentHash } from "@/lib/hash";
+import { BASE_DESKS, BASE_RULES } from "@/desks/base/rules";
+import { DATA_RULES, FAMILY_DESK, GDPNOW_RMSE, INDICATORS, KALSHI_SERIES, PERCENTILE_Z, POLYUS_SLUGS } from "@/desks/data/rules";
 import { CANDIDATE_RULES } from "@/desks/gap/candidates";
 import { FAMILY_RULES } from "@/desks/gap/family";
 import { AI_CALL_RULES, PROMPT_FINGERPRINTS } from "@/desks/gap/prompts";
@@ -34,6 +36,18 @@ export function rulesManifest() {
         families: FAMILY_RULES,
         aiCalls: AI_CALL_RULES,
       },
+      data: {
+        gates: DATA_RULES,
+        desks: FAMILY_DESK,
+        indicators: INDICATORS,
+        kalshiSeries: KALSHI_SERIES,
+        polyusMarkets: POLYUS_SLUGS,
+        gdpNowTrackRecord: GDPNOW_RMSE,
+        percentilePoints: PERCENTILE_Z,
+        /** Bump when the arithmetic in desks/data/model.ts or the reading of terms in desks/data/terms.ts changes. */
+        method: 1,
+      },
+      baselines: { rules: BASE_RULES, desks: BASE_DESKS, method: 1 },
     },
     /** Prompt id -> fingerprint of its text and answer shape. */
     prompts: { ...PROMPT_FINGERPRINTS },

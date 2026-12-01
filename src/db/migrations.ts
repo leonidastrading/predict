@@ -420,4 +420,50 @@ CREATE TRIGGER event_fee_changes_append_only BEFORE UPDATE OR DELETE ON event_fe
 ALTER TABLE pair_decisions ADD COLUMN inherited_from bigint REFERENCES pair_decisions(id);
 `,
   },
+  {
+    version: 6,
+    name: "forecasts",
+    sql: `
+-- Public forecasts as read (inflation nowcasts, unemployment forecasts, GDP
+-- nowcasts, weather forecasts). Append-only and point in time: a new row is
+-- written only when the forecast's content changes, and first_seen_at is when
+-- this tool first read that content. A call may only use a forecast it had
+-- already seen at the moment of the call.
+CREATE TABLE forecasts (
+  id bigserial PRIMARY KEY,
+  source text NOT NULL,
+  subject text NOT NULL,
+  value numeric,
+  unit text NOT NULL,
+  detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+  url text,
+  source_time timestamptz,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  content_hash text NOT NULL
+);
+CREATE INDEX forecasts_subject ON forecasts (source, subject, id DESC);
+CREATE INDEX forecasts_seen ON forecasts (first_seen_at DESC);
+CREATE TRIGGER forecasts_append_only BEFORE UPDATE OR DELETE ON forecasts
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+
+-- Published outcomes of the things forecast (the released figure, the reported
+-- temperature), as read. Used to measure how far a forecast has been off.
+-- Same subject names as forecasts. Append-only.
+CREATE TABLE actuals (
+  id bigserial PRIMARY KEY,
+  source text NOT NULL,
+  subject text NOT NULL,
+  value numeric NOT NULL,
+  unit text NOT NULL,
+  detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+  url text,
+  source_time timestamptz,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  content_hash text NOT NULL
+);
+CREATE INDEX actuals_subject ON actuals (subject, id DESC);
+CREATE TRIGGER actuals_append_only BEFORE UPDATE OR DELETE ON actuals
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+`,
+  },
 ];

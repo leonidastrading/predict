@@ -1,3 +1,5 @@
+import { BASE_RULES } from "@/desks/base/rules";
+import { DATA_RULES } from "@/desks/data/rules";
 import { revalidatePath } from "next/cache";
 import { CATEGORIES } from "@/lib/categories";
 import { healthView, recentEvents, reportFailure, reportOk } from "@/lib/health";
@@ -262,6 +264,20 @@ export default async function SettingsPage() {
           <li>
             Gap desk: a call needs at least {(GAP_RULES.minEdgePerContract * 100).toFixed(0)} cent a contract locked in
             after both venues&apos; fees; the fill logged on a call uses a ${GAP_RULES.referenceStake} reference stake.
+          </li>
+          <li>
+            Data and forecasts desk: a call needs our estimate to beat the cost of a side, fee included, by at least{" "}
+            {(DATA_RULES.minEdgePerContract * 100).toFixed(0)} cents a contract. No call is made on the day a figure is
+            published or after it, or when the forecast source has not been read for {DATA_RULES.sourceMaxSilenceHours}{" "}
+            hours. Inflation uses the Cleveland Fed nowcast and how far off it has been at the same distance from past
+            releases; unemployment uses the percentiles the Chicago Fed publishes; GDP uses the Atlanta Fed&apos;s GDPNow
+            and its published track record.
+          </li>
+          <li>
+            Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days
+            are drawn by a fixed hash. Three no-skill desks call each one at the market&apos;s own price: the likelier
+            side, a side picked by hash, and the side against any long shot priced at {(BASE_RULES.longShotAt * 100).toFixed(0)}{" "}
+            cents or less. They are scored but never take a place in the paper book.
           </li>
           <li>
             Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is

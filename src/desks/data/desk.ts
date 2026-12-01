@@ -1,0 +1,435 @@
+import { q } from "@/lib/db";
+import { latestForecast, saveForecast, type ForecastRow } from "@/lib/forecasts";
+import { errorText } from "@/lib/health";
+import { OutOfTime, type GetOptions } from "@/lib/http";
+import { pct } from "@/lib/num";
+import { etDay } from "@/lib/time";
+import { gdpNowRmse, probFromError, probFromPercentiles, probFromTrackRecord } from "@/desks/data/model";
+import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type Indicator } from "@/desks/data/rules";
+import { termsFor, type MarketTerms, type TermsMarket } from "@/desks/data/terms";
+import { bookKey, chooseSide, lastCall, lastQuotes, readLive, writeSingleCall, type SideChoice } from "@/desks/single";
+import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
+import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, type Change, type NowcastMonth } from "@/sources/clevelandfed";
+import { GDPNOW_PAGE, fetchGdpNow } from "@/sources/gdpnow";
+import type { FeeTerms } from "@/rules/fees";
+import type { Snapshot } from "@/venues/types";
+
+// The data and forecasts desk. It reads public forecasts (logging each one
+// the moment it is first seen), reads each market's exact terms, turns the
+// forecast into a probability with the rules in model.ts, and makes a call
+// when that probability beats the market's price by more than fees and the
+// smallest edge it accepts.
+
+export type SourceName = keyof typeof DATA_RULES.readEveryMinutes;
+export const SOURCE_HEALTH: Record<SourceName, string> = {
+  "clevelandfed.nowcast": "data.clevelandfed",
+  "chicagofed.cflmi": "data.chicagofed",
+  "atlantafed.gdpnow": "data.gdpnow",
+};
+
+export interface DataMarket {
+  market: TermsMarket;
+  terms: MarketTerms | null;
+  skip: string | null;
+}
+
+interface MarketDbRow {
+  venue: "kalshi" | "polyus";
+  market_id: string;
+  series_id: string | null;
+  title: string;
+  subtitle: string | null;
+  rules_primary: string | null;
+  close_time: Date | null;
+  raw: Record<string, unknown>;
+}
+
+/** Every open market the desk reads, with its terms or the reason it is skipped. */
+export async function loadDataMarkets(): Promise<DataMarket[]> {
+  const rows = await q<MarketDbRow>(
+    `SELECT m.venue, m.market_id, v.series_id, v.title, v.subtitle, v.rules_primary, v.close_time, v.raw
+     FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
+     WHERE NOT m.resolved AND m.tradable_in_mi
+       AND (m.status IS NULL OR m.status IN ('active','open','MARKET_STATUS_OPEN'))
+       AND (m.close_time IS NULL OR m.close_time > now())
+       AND ((m.venue = 'kalshi' AND v.series_id = ANY($1::text[])) OR (m.venue = 'polyus' AND m.market_id ~ ANY($2::text[])))`,
+    [Object.keys(KALSHI_SERIES), POLYUS_SLUGS.map((s) => s.pattern)],
+  );
+  const out: DataMarket[] = [];
+  for (const r of rows) {
+    const market: TermsMarket = {
+      venue: r.venue, marketId: r.market_id, seriesId: r.series_id, title: r.title, subtitle: r.subtitle,
+      rulesPrimary: r.rules_primary, closeTime: r.close_time ? new Date(r.close_time) : null, raw: r.raw ?? {},
+    };
+    const t = termsFor(market);
+    if (!t) continue;
+    out.push(t.ok ? { market, terms: t.terms, skip: null } : { market, terms: null, skip: t.skip });
+  }
+  return out;
+}
+
+// ---- reading the sources ----
+
+const CLEVELAND_SUBJECT: Record<(typeof MEASURES)[number], string> = { cpi: "us.cpi", corecpi: "us.corecpi", pce: "us.pce", corepce: "us.corepce" };
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/** One stored forecast per measure and live month, with the nowcast's track record at today's distance from the release. */
+export function clevelandForecasts(change: Change, months: NowcastMonth[], releaseDays: Map<string, string>, today: string) {
+  const out = [];
+  for (const measure of MEASURES) {
+    for (const live of liveNowcasts(months, measure, today)) {
+      const subject = `${CLEVELAND_SUBJECT[measure]}.${change}:${live.month}`;
+      const releaseDay = releaseDays.get(subject) ?? null;
+      const daysToRelease = releaseDay ? daysBetween(today, releaseDay) : null;
+      const errors = daysToRelease !== null && daysToRelease > 0 ? errorSample(months, measure, daysToRelease).map(round4).sort((a, b) => a - b) : null;
+      out.push({
+        source: "clevelandfed.nowcast",
+        subject,
+        value: round4(live.value),
+        unit: change === "mom" ? "percent change over the month" : "percent change over twelve months",
+        detail: { asOf: live.asOf, updated: live.updated, releaseDay, daysToRelease, errors, pastReleases: errors?.length ?? null },
+        url: CLEVELAND_PAGE,
+        sourceTime: null,
+      });
+    }
+  }
+  return out;
+}
+
+async function readCleveland(opts: GetOptions, markets: DataMarket[]): Promise<string> {
+  // The release day of each figure comes from the markets that settle on it.
+  const releaseDays = new Map<string, string>();
+  for (const m of markets) {
+    if (!m.terms) continue;
+    const have = releaseDays.get(m.terms.subject);
+    if (!have || m.terms.releaseDay < have) releaseDays.set(m.terms.subject, m.terms.releaseDay);
+  }
+  const today = etDay();
+  let stored = 0;
+  let fresh = 0;
+  for (const change of ["mom", "yoy"] as const) {
+    const months = await fetchNowcastFile(change, opts);
+    for (const f of clevelandForecasts(change, months, releaseDays, today)) {
+      stored += 1;
+      if ((await saveForecast(f)).isNew) fresh += 1;
+    }
+  }
+  return `${stored} nowcast(s) read, ${fresh} new or changed`;
+}
+
+async function readChicago(opts: GetOptions): Promise<string> {
+  const f = await fetchUnrateForecast(opts);
+  const r = await saveForecast({
+    source: "chicagofed.cflmi",
+    subject: `us.unrate:${f.month}`,
+    value: f.quantiles[50],
+    unit: "percent",
+    detail: { release: f.release, quantiles: f.quantiles, referenceWeek: f.referenceWeek, transmitted: f.transmitted },
+    url: CFLMI_PAGE,
+    sourceTime: null,
+  });
+  return `${f.release} forecast for ${f.month}: ${f.quantiles[50]}%${r.isNew ? " (new)" : ""}`;
+}
+
+async function readGdpNow(opts: GetOptions): Promise<string> {
+  const g = await fetchGdpNow(opts);
+  const r = await saveForecast({
+    source: "atlantafed.gdpnow",
+    subject: `us.gdp.saar:${g.quarter}`,
+    value: g.value,
+    unit: "percent, annual rate",
+    detail: { asOfText: g.asOfText },
+    url: GDPNOW_PAGE,
+    sourceTime: g.published,
+  });
+  return `${g.quarter}: ${g.value}%${r.isNew ? " (new)" : ""}`;
+}
+
+export interface SourceState {
+  triedAt?: number;
+  okAt?: number;
+}
+
+export interface SourceRead {
+  source: SourceName;
+  ok: boolean;
+  note: string;
+}
+
+/** Read each source that is due. A failure is reported, never swallowed; the others are still read. */
+export async function readSources(
+  state: Partial<Record<SourceName, SourceState>>,
+  markets: DataMarket[],
+  opts: GetOptions,
+  now: number = Date.now(),
+): Promise<SourceRead[]> {
+  const readers: Record<SourceName, () => Promise<string>> = {
+    "clevelandfed.nowcast": () => readCleveland(opts, markets),
+    "chicagofed.cflmi": () => readChicago(opts),
+    "atlantafed.gdpnow": () => readGdpNow(opts),
+  };
+  const out: SourceRead[] = [];
+  for (const source of Object.keys(readers) as SourceName[]) {
+    const st = (state[source] ??= {});
+    if (st.triedAt && now - st.triedAt < DATA_RULES.readEveryMinutes[source] * 60_000) continue;
+    st.triedAt = now;
+    try {
+      const note = await readers[source]();
+      st.okAt = Date.now();
+      out.push({ source, ok: true, note });
+    } catch (e) {
+      if (e instanceof OutOfTime) throw e;
+      out.push({ source, ok: false, note: errorText(e) });
+    }
+  }
+  return out;
+}
+
+// ---- from forecast to probability ----
+
+export interface Estimate {
+  p: number;
+  method: "track record" | "percentiles" | "published error";
+  /** The middle of the reasons text: what the forecast said and how it became a probability. */
+  why: string;
+  extra: Record<string, unknown>;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const QUARTER_NAMES = ["first", "second", "third", "fourth"];
+
+export function periodLabel(period: string): string {
+  const q = /^(\d{4})Q([1-4])$/.exec(period);
+  if (q) return `the ${QUARTER_NAMES[Number(q[2]) - 1]} quarter of ${q[1]}`;
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  return m ? `${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}` : period;
+}
+
+function dayLabel(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${MONTH_NAMES[(m ?? 1) - 1]} ${d}, ${y}`;
+}
+
+const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+
+/** Our probability for one market from the forecast as stored, or the reason there is none. */
+export function estimate(terms: MarketTerms, f: ForecastRow, daysToRelease: number): Estimate | { skip: string } {
+  const spec = INDICATORS[terms.indicator];
+  const when = `${days(daysToRelease)} before the figure is due on ${dayLabel(terms.releaseDay)}`;
+  const base = { forecastId: f.id, forecastValue: f.value, forecastFirstSeenAt: f.firstSeenAt.toISOString() };
+  if (f.value === null) return { skip: "the forecast has no value" };
+
+  if (spec.source === "clevelandfed.nowcast") {
+    const errors = Array.isArray(f.detail.errors) ? (f.detail.errors as number[]) : null;
+    if (f.detail.daysToRelease !== daysToRelease) return { skip: "waiting for today's read of the nowcast" };
+    if (!errors || errors.length < DATA_RULES.minHistory) return { skip: "the nowcast's track record is too short to use" };
+    const r = probFromTrackRecord(f.value, errors, terms.range);
+    return {
+      p: r.p,
+      method: "track record",
+      why:
+        `The Cleveland Fed's inflation nowcast put the ${spec.name} for ${periodLabel(terms.period)} at about ${f.value.toFixed(2)}%, ${when}. ` +
+        `Going by how far off that nowcast was at the same distance from each of the last ${r.n} releases, the published figure would be ${terms.needs} ` +
+        `in ${r.hits} of ${r.n} cases, which makes YES about ${pct(r.p)} likely.`,
+      extra: { ...base, hits: r.hits, pastReleases: r.n },
+    };
+  }
+
+  if (spec.source === "chicagofed.cflmi") {
+    const qs = f.detail.quantiles as Record<number, number> | undefined;
+    if (!qs) return { skip: "the forecast has no percentiles" };
+    const p = probFromPercentiles(qs, terms.range);
+    return {
+      p,
+      method: "percentiles",
+      why:
+        `The Chicago Fed's ${String(f.detail.release)} forecast put the unemployment rate for ${periodLabel(terms.period)} at about ${f.value.toFixed(2)}%, ` +
+        `with about one chance in six of ${qs[16]}% or lower and one in six of ${qs[84]}% or higher, ${when}. ` +
+        `Read as a bell curve through the percentiles it publishes, that makes a published rate of ${terms.needs} about ${pct(p)} likely.`,
+      extra: { ...base, release: f.detail.release, quantiles: qs },
+    };
+  }
+
+  const rmse = gdpNowRmse(daysToRelease);
+  if (rmse === null) return { skip: "outside the range of GDPNow's published track record" };
+  const p = probFromError(f.value, rmse, terms.range);
+  return {
+    p,
+    method: "published error",
+    why:
+      `The Atlanta Fed's GDPNow estimate for growth in ${periodLabel(terms.period)} was ${f.value.toFixed(1)}% (annual rate) as of its ${String(f.detail.asOfText)} update, ${when}. ` +
+      `GDPNow's own published track record puts its typical miss at this distance at about ${rmse.toFixed(1)} points, ` +
+      `which makes a first official figure of ${terms.needs} about ${pct(p)} likely.`,
+    extra: { ...base, typicalMiss: round4(rmse) },
+  };
+}
+
+const cents = (p: number | null | undefined) => (p === null || p === undefined ? "no price" : `${Math.round(p * 100)} cents`);
+
+export function reasonsText(terms: MarketTerms, est: Estimate, snap: Snapshot, c: SideChoice): string {
+  const mid = snap.yesBid !== null && snap.yesAsk !== null ? (snap.yesBid + snap.yesAsk) / 2 : null;
+  return [
+    `This market pays YES if the published ${INDICATORS[terms.indicator].name} for ${periodLabel(terms.period)} is ${terms.needs}.`,
+    est.why,
+    `The market's price for YES was about ${cents(mid)} (bid ${cents(snap.yesBid)}, ask ${cents(snap.yesAsk)}).`,
+    `Buying ${c.side.toUpperCase()} at about ${cents(c.fill.avgPrice)} a contract costs less than our estimate once the fee is counted, ` +
+      `leaving about ${((c.edge ?? 0) * 100).toFixed(1)} cents a contract on ${c.fill.contracts} contracts.`,
+    "The forecast is a public estimate, not the figure itself, and it can be wrong.",
+  ].join(" ");
+}
+
+const SOURCE_TITLE: Record<SourceName, { name: string; url: string }> = {
+  "clevelandfed.nowcast": { name: "Cleveland Fed Inflation Nowcasting", url: CLEVELAND_PAGE },
+  "chicagofed.cflmi": { name: "Chicago Fed Labor Market Indicators", url: CFLMI_PAGE },
+  "atlantafed.gdpnow": { name: "Atlanta Fed GDPNow", url: GDPNOW_PAGE },
+};
+
+export interface ScanOutcome {
+  markets: number;
+  skippedTerms: Record<string, number>;
+  estimated: number;
+  looked: number;
+  calls: number;
+  repeats: number;
+  noCall: Record<string, number>;
+  errors: string[];
+}
+
+/** Look at every market the desk reads and make the calls the rules allow. */
+export async function scanData(
+  markets: DataMarket[],
+  sourceOkAt: Partial<Record<SourceName, number | undefined>>,
+  opts: GetOptions,
+  hasTime: () => boolean,
+  /** The clock. Calls are stamped with it, so nothing can be dated before what it was made on. */
+  clock: () => Date = () => new Date(),
+): Promise<ScanOutcome> {
+  const now = clock();
+  const out: ScanOutcome = { markets: markets.length, skippedTerms: {}, estimated: 0, looked: 0, calls: 0, repeats: 0, noCall: {}, errors: [] };
+  const note = (why: string) => {
+    out.noCall[why] = (out.noCall[why] ?? 0) + 1;
+  };
+  const today = etDay(now);
+  const candidates: { m: DataMarket; terms: MarketTerms; est: Estimate; f: ForecastRow; d: number }[] = [];
+  const forecasts = new Map<string, ForecastRow | null>();
+
+  for (const m of markets) {
+    if (!m.terms) {
+      const why = m.skip ?? "terms not read";
+      out.skippedTerms[why] = (out.skippedTerms[why] ?? 0) + 1;
+      continue;
+    }
+    const terms = m.terms;
+    const spec = INDICATORS[terms.indicator as Indicator];
+    const d = daysBetween(today, terms.releaseDay);
+    if (d <= 0) {
+      note("the figure is due today or is already out");
+      continue;
+    }
+    if (d > DATA_RULES.maxDaysBeforeRelease[spec.family]) {
+      note("too far ahead of the release");
+      continue;
+    }
+    const okAt = sourceOkAt[spec.source];
+    if (!okAt || now.getTime() - okAt > DATA_RULES.sourceMaxSilenceHours * 3600_000) {
+      note("the forecast source has not been read lately");
+      continue;
+    }
+    const fk = `${spec.source}|${terms.subject}`;
+    if (!forecasts.has(fk)) forecasts.set(fk, await latestForecast(spec.source, terms.subject, now));
+    const f = forecasts.get(fk);
+    if (!f) {
+      note("no forecast for this period yet");
+      continue;
+    }
+    const est = estimate(terms, f, d);
+    if ("skip" in est) {
+      note(est.skip);
+      continue;
+    }
+    out.estimated += 1;
+    candidates.push({ m, terms, est, f, d });
+  }
+
+  // A cheap first look at the last logged price, so live books are read only where an edge is possible.
+  const quotes = await lastQuotes(candidates.map((c) => c.m.market));
+  const live = candidates.filter((c) => {
+    const quote = quotes.get(bookKey(c.m.market));
+    if (!quote || quote.bid === null || quote.ask === null) return true;
+    const room = Math.max(c.est.p - quote.ask, quote.bid - c.est.p);
+    if (room >= DATA_RULES.minEdgePerContract - 0.02) return true;
+    note("our estimate is inside the market's last logged price");
+    return false;
+  });
+  if (live.length === 0) return out;
+
+  const read = await readLive(live.map((c) => c.m.market), opts, hasTime);
+  out.errors.push(...read.errors);
+  const ready: { c: (typeof live)[number]; snap: Snapshot; terms: FeeTerms; choice: SideChoice; desk: string }[] = [];
+  for (const c of live) {
+    const snap = read.books.get(bookKey(c.m.market));
+    const terms = read.fees.get(bookKey(c.m.market));
+    if (!snap || !terms) {
+      note("order book could not be read");
+      continue;
+    }
+    out.looked += 1;
+    const choice = chooseSide(c.est.p, snap, terms, { minEdge: DATA_RULES.minEdgePerContract, stake: DATA_RULES.referenceStake });
+    if (!choice.ok) {
+      note(choice.why);
+      continue;
+    }
+    const desk = FAMILY_DESK[INDICATORS[c.terms.indicator].family];
+    const last = await lastCall(desk, c.m.market);
+    if (last) {
+      // One call per view. The market is called again only when our own estimate has moved, or the side has changed.
+      const moved = Math.abs(last.ourProbYes - c.est.p) >= DATA_RULES.callAgainWhenEstimateMovesBy || last.side !== choice.choice.side;
+      if (!moved) {
+        note("already called, and our estimate has not moved since");
+        continue;
+      }
+      if (now.getTime() - last.madeAt.getTime() < DATA_RULES.repeatEveryMinutes * 60_000) {
+        note("already called within the hour");
+        continue;
+      }
+    }
+    ready.push({ c, snap, terms, choice: choice.choice, desk });
+  }
+
+  // Largest edge first, so when several calls arrive together the paper book meets the strongest first.
+  ready.sort((x, y) => (y.choice.edge ?? 0) - (x.choice.edge ?? 0));
+  for (const { c, snap, terms, choice, desk } of ready) {
+    try {
+      const src = SOURCE_TITLE[INDICATORS[c.terms.indicator].source];
+      const res = await writeSingleCall(
+        {
+          desk,
+          ourProbYes: round4(c.est.p),
+          reasons: reasonsText(c.terms, c.est, snap, choice),
+          sources: [
+            {
+              title: `${src.name}: ${INDICATORS[c.terms.indicator].name}, ${periodLabel(c.terms.period)}`,
+              url: src.url,
+              firstSeenAt: c.f.firstSeenAt.toISOString(),
+            },
+          ],
+          extra: {
+            indicator: c.terms.indicator, subject: c.terms.subject, range: c.terms.range, needs: c.terms.needs,
+            releaseDay: c.terms.releaseDay, daysToRelease: c.d, method: c.est.method, ...c.est.extra,
+            minEdge: DATA_RULES.minEdgePerContract, referenceStake: DATA_RULES.referenceStake,
+          },
+        },
+        snap,
+        terms,
+        choice,
+        clock(),
+      );
+      out.calls += 1;
+      if (res.repeat) out.repeats += 1;
+    } catch (e) {
+      if (e instanceof OutOfTime) throw e;
+      out.errors.push(`${c.m.market.marketId}: ${errorText(e)}`);
+    }
+  }
+  return out;
+}
