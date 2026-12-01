@@ -14,6 +14,9 @@ import { num } from "@/lib/num";
 
 export const SPREAD_STUDY = {
   afterMinutes: [15, 30, 60],
+  /** Lag: the first move of at least this much in the market's midpoint (dollars), within this many minutes. */
+  moveAtLeast: 0.02,
+  lagWindowMinutes: 120,
   /** A price older than this before the moment is not used. */
   maxStaleMinutes: 180,
   lookbackDays: 30,
@@ -37,7 +40,15 @@ export function stateAt(snaps: Snap[], t: number, maxStaleMs = SPREAD_STUDY.maxS
 export interface SpreadEvent {
   newsId: number;
   headline: string;
+  feed: string;
+  /** The moment measured from: the feed's own time when earlier than first seen, else first seen. */
   firstSeenAt: Date;
+  /** When this tool first saw the headline. */
+  seenAt: Date;
+  /** Minutes from the headline to the market's first move of at least 2 cents; null when it did not move in the window. */
+  lagMinutes: number | null;
+  /** True when that move came before this tool first saw the headline. */
+  movedBeforeSeen: boolean;
   venue: string;
   marketId: string;
   title: string;
@@ -49,6 +60,19 @@ export interface SpreadEvent {
 }
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/** Minutes until the midpoint first moved by at least `moveAtLeast` from the one in force at t0. */
+export function moveLag(snaps: Snap[], t0: number, windowMin: number = SPREAD_STUDY.lagWindowMinutes, moveAtLeast: number = SPREAD_STUDY.moveAtLeast): number | null {
+  const start = stateAt(snaps, t0);
+  if (!start) return null;
+  const mid0 = (start.bid + start.ask) / 2;
+  const later = snaps.filter((x) => x.at > t0 && x.at <= t0 + windowMin * 60_000).sort((a, b) => a.at - b.at);
+  for (const x of later) {
+    if (x.bid === null || x.ask === null || !(x.bid > 0) || !(x.ask < 1) || x.ask < x.bid) continue;
+    if (Math.abs((x.bid + x.ask) / 2 - mid0) >= moveAtLeast - 1e-9) return Math.round(((x.at - t0) / 60_000) * 10) / 10;
+  }
+  return null;
+}
 
 export function measure(t0: number, own: Snap[], other: Snap[] | null, inverted: boolean): { bidAsk: (number | null)[]; crossVenue: (number | null)[] | null } {
   const moments = [t0 - 1, ...SPREAD_STUDY.afterMinutes.map((m) => t0 + m * 60_000)];
@@ -81,8 +105,8 @@ async function snapsFor(venue: string, marketId: string, from: Date, to: Date): 
 
 /** Every headline judged to bear directly on a market, with the spreads around it. */
 export async function spreadStudy(now: Date = new Date()): Promise<SpreadEvent[]> {
-  const events = await q<{ news_id: string; title: string; first_seen_at: Date; published_at: Date | null; venue: string; market_id: string; m_title: string }>(
-    `SELECT DISTINCT ON (c.news_id, c.venue, c.market_id) c.news_id, n.title, n.first_seen_at, n.published_at, c.venue, c.market_id,
+  const events = await q<{ news_id: string; title: string; feed: string; first_seen_at: Date; published_at: Date | null; venue: string; market_id: string; m_title: string }>(
+    `SELECT DISTINCT ON (c.news_id, c.venue, c.market_id) c.news_id, n.title, n.feed, n.first_seen_at, n.published_at, c.venue, c.market_id,
        COALESCE(m.title, c.market_id) AS m_title
      FROM news_checks c JOIN news_items n ON n.id = c.news_id
      LEFT JOIN markets m ON m.venue = c.venue AND m.market_id = c.market_id
@@ -94,9 +118,10 @@ export async function spreadStudy(now: Date = new Date()): Promise<SpreadEvent[]
   for (const e of events) {
     const seen = new Date(e.first_seen_at);
     const t0 = e.published_at && new Date(e.published_at) < seen ? new Date(e.published_at).getTime() : seen.getTime();
-    const end = new Date(t0 + Math.max(...SPREAD_STUDY.afterMinutes) * 60_000);
+    const end = new Date(t0 + Math.max(...SPREAD_STUDY.afterMinutes, SPREAD_STUDY.lagWindowMinutes) * 60_000);
     if (end > now) continue; // not enough time has passed to measure after the news
     const own = await snapsFor(e.venue, e.market_id, new Date(t0 - 1), end);
+    const lag = moveLag(own, t0);
     // The other leg of a pair once judged the same question (any prompt version: this is a study of prices, not a trade).
     const [pair] = await q<{ other_venue: string; other_id: string; polarity: string }>(
       `SELECT CASE WHEN $1 = 'kalshi' THEN 'polyus' ELSE 'kalshi' END AS other_venue,
@@ -112,7 +137,11 @@ export async function spreadStudy(now: Date = new Date()): Promise<SpreadEvent[]
     out.push({
       newsId: Number(e.news_id),
       headline: e.title,
+      feed: e.feed,
       firstSeenAt: new Date(t0),
+      seenAt: seen,
+      lagMinutes: lag,
+      movedBeforeSeen: lag !== null && t0 + lag * 60_000 < seen.getTime(),
       venue: e.venue,
       marketId: e.market_id,
       title: e.m_title,
@@ -167,4 +196,24 @@ export function summarize(evts: SpreadEvent[]): SpreadSummary {
     pairedWidened: cross.map((d) => d.filter((x) => x > 0.0001).length),
     pairedMedianChange: cross.map(median),
   };
+}
+
+export interface FeedLag {
+  feed: string;
+  headlines: number;
+  moved: number;
+  medianLagMinutes: number | null;
+  movedBeforeSeen: number;
+}
+
+/** Per feed: how many matched markets moved within the window, the median minutes to move, and how often before we saw it. */
+export function lagByFeed(evts: SpreadEvent[]): FeedLag[] {
+  const by = new Map<string, SpreadEvent[]>();
+  for (const e of evts) by.set(e.feed, [...(by.get(e.feed) ?? []), e]);
+  return [...by.entries()]
+    .map(([feed, es]) => {
+      const lags = es.map((e) => e.lagMinutes).filter((x): x is number => x !== null);
+      return { feed, headlines: es.length, moved: lags.length, medianLagMinutes: median(lags), movedBeforeSeen: es.filter((e) => e.movedBeforeSeen).length };
+    })
+    .sort((a, b) => b.headlines - a.headlines);
 }

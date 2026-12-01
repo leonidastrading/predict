@@ -7,7 +7,7 @@ import { PAIR_RULES, activePairs, listPairs, queueCounts, type PairRow } from "@
 import { pairDisplays } from "@/desks/gap/scan";
 import { GAP_RULES } from "@/rules/gap";
 import { KALSHI_FEE_RULES } from "@/rules/fees";
-import { SPREAD_STUDY, spreadStudy, summarize } from "@/desks/news/spreads";
+import { SPREAD_STUDY, lagByFeed, spreadStudy, summarize } from "@/desks/news/spreads";
 
 export const dynamic = "force-dynamic";
 
@@ -242,6 +242,44 @@ export default async function SpreadsPage() {
                 <td className="num">{sum.pairedMeasured[i]}</td>
                 <td className="num">{sum.pairedWidened[i]}</td>
                 <td className="num">{c(sum.pairedMedianChange[i] ?? null)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h3>How fast markets move after a headline, by feed</h3>
+      <p className="small muted">
+        Minutes from the headline (the feed&apos;s own time, or when this tool first saw it if that was earlier) to the
+        market&apos;s first move of at least {Math.round(SPREAD_STUDY.moveAtLeast * 100)} cents, within{" "}
+        {SPREAD_STUDY.lagWindowMinutes} minutes. &quot;Before we saw it&quot; counts moves that came before this tool first
+        saw the headline: news the market had already.
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Feed</th>
+              <th className="num">Headlines</th>
+              <th className="num">Market moved</th>
+              <th className="num">Median minutes to move</th>
+              <th className="num">Moved before we saw it</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lagByFeed(study).length === 0 && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  None yet.
+                </td>
+              </tr>
+            )}
+            {lagByFeed(study).map((f) => (
+              <tr key={f.feed}>
+                <td>{f.feed}</td>
+                <td className="num">{f.headlines}</td>
+                <td className="num">{f.moved}</td>
+                <td className="num">{f.medianLagMinutes === null ? "none" : f.medianLagMinutes}</td>
+                <td className="num">{f.movedBeforeSeen}</td>
               </tr>
             ))}
           </tbody>

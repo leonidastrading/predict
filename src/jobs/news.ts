@@ -9,7 +9,7 @@ import { newsQueueCounts, readFeeds, runNewsFinal, runNewsTriage } from "@/desks
 import { NEWS_RULES } from "@/desks/news/rules";
 import { STOCKTWITS_SYMBOLS, fetchSentiment, stocktwitsPage } from "@/sources/stocktwits";
 import { BSKY_TERMS, fetchBskyMentions } from "@/sources/apis";
-import { spreadStudy, summarize } from "@/desks/news/spreads";
+import { lagByFeed, spreadStudy, summarize } from "@/desks/news/spreads";
 import { logLine } from "@/lib/log";
 
 // The news job: read the public feeds and log new headlines; have the AI read
@@ -116,7 +116,7 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
     await ctx.saveState(state as Record<string, unknown>);
     try {
       const ev = await spreadStudy();
-      logLine({ newsSpreads: summarize(ev) });
+      logLine({ newsSpreads: summarize(ev), newsLagByFeed: lagByFeed(ev) });
     } catch (e) {
       notes.push(`spread study failed: ${errorText(e)}`);
     }

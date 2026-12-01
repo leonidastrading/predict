@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { measure, stateAt, summarize, type SpreadEvent } from "@/desks/news/spreads";
+import { lagByFeed, measure, moveLag, stateAt, summarize, type SpreadEvent } from "@/desks/news/spreads";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
 const min = (m: number) => T0 + m * 60_000;
@@ -25,7 +25,8 @@ describe("spreads around the news", () => {
 
   it("summarises how many widened and the median change", () => {
     const e = (bidAsk: (number | null)[], crossVenue: (number | null)[] | null): SpreadEvent => ({
-      newsId: 1, headline: "h", firstSeenAt: new Date(T0), venue: "kalshi", marketId: "m", title: "t", bidAsk, crossVenue, pairOther: null,
+      newsId: 1, headline: "h", feed: "bbc.top", firstSeenAt: new Date(T0), seenAt: new Date(T0), lagMinutes: null, movedBeforeSeen: false,
+      venue: "kalshi", marketId: "m", title: "t", bidAsk, crossVenue, pairOther: null,
     });
     const s = summarize([e([0.02, 0.06, 0.03, 0.02], [0.01, 0.05, 0.02, 0.01]), e([0.04, 0.02, 0.04, null], null), e([null, 0.1, 0.1, 0.1], null)]);
     expect(s.events).toBe(3);
@@ -35,5 +36,23 @@ describe("spreads around the news", () => {
     expect(s.medianChange[0]).toBeCloseTo(0.01, 6);
     expect(s.pairedEvents).toBe(1);
     expect(s.pairedMedianChange[0]).toBeCloseTo(0.04, 6);
+  });
+
+  it("measures minutes until the market first moves 2 cents, and the median lag per feed", () => {
+    const snaps = [
+      { at: min(-30), bid: 0.4, ask: 0.42 }, // mid 0.41
+      { at: min(5), bid: 0.41, ask: 0.43 }, // 1 cent: not a move
+      { at: min(12), bid: 0.43, ask: 0.45 }, // 3 cents: the move
+    ];
+    expect(moveLag(snaps, T0)).toBe(12);
+    expect(moveLag([{ at: min(-30), bid: 0.4, ask: 0.42 }], T0)).toBeNull();
+    const ev = (feed: string, lag: number | null, before = false) => ({
+      newsId: 1, headline: "h", feed, firstSeenAt: new Date(T0), seenAt: new Date(T0), lagMinutes: lag, movedBeforeSeen: before,
+      venue: "kalshi", marketId: "m", title: "t", bidAsk: [], crossVenue: null, pairOther: null,
+    });
+    expect(lagByFeed([ev("npr", 10), ev("npr", 30, true), ev("npr", null), ev("bbc", 4)])).toEqual([
+      { feed: "npr", headlines: 3, moved: 2, medianLagMinutes: 20, movedBeforeSeen: 1 },
+      { feed: "bbc", headlines: 1, moved: 1, medianLagMinutes: 4, movedBeforeSeen: 0 },
+    ]);
   });
 });
