@@ -7,11 +7,10 @@ import { etDay } from "@/lib/time";
 import { gdpNowRmse, probFromError, probFromPercentiles, probFromTrackRecord } from "@/desks/data/model";
 import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type Indicator } from "@/desks/data/rules";
 import { termsFor, type MarketTerms, type TermsMarket } from "@/desks/data/terms";
-import { bookKey, chooseSide, lastCall, lastQuotes, readLive, writeSingleCall, type SideChoice } from "@/desks/single";
+import { callCandidates, type SideChoice } from "@/desks/single";
 import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
 import { CLEVELAND_PAGE, MEASURES, daysBetween, errorSample, fetchNowcastFile, liveNowcasts, type Change, type NowcastMonth } from "@/sources/clevelandfed";
 import { GDPNOW_PAGE, fetchGdpNow } from "@/sources/gdpnow";
-import type { FeeTerms } from "@/rules/fees";
 import type { Snapshot } from "@/venues/types";
 
 // The data and forecasts desk. It reads public forecasts (logging each one
@@ -351,85 +350,39 @@ export async function scanData(
     candidates.push({ m, terms, est, f, d });
   }
 
-  // A cheap first look at the last logged price, so live books are read only where an edge is possible.
-  const quotes = await lastQuotes(candidates.map((c) => c.m.market));
-  const live = candidates.filter((c) => {
-    const quote = quotes.get(bookKey(c.m.market));
-    if (!quote || quote.bid === null || quote.ask === null) return true;
-    const room = Math.max(c.est.p - quote.ask, quote.bid - c.est.p);
-    if (room >= DATA_RULES.minEdgePerContract - 0.02) return true;
-    note("our estimate is inside the market's last logged price");
-    return false;
-  });
-  if (live.length === 0) return out;
-
-  const read = await readLive(live.map((c) => c.m.market), opts, hasTime);
-  out.errors.push(...read.errors);
-  const ready: { c: (typeof live)[number]; snap: Snapshot; terms: FeeTerms; choice: SideChoice; desk: string }[] = [];
-  for (const c of live) {
-    const snap = read.books.get(bookKey(c.m.market));
-    const terms = read.fees.get(bookKey(c.m.market));
-    if (!snap || !terms) {
-      note("order book could not be read");
-      continue;
-    }
-    out.looked += 1;
-    const choice = chooseSide(c.est.p, snap, terms, { minEdge: DATA_RULES.minEdgePerContract, stake: DATA_RULES.referenceStake });
-    if (!choice.ok) {
-      note(choice.why);
-      continue;
-    }
-    const desk = FAMILY_DESK[INDICATORS[c.terms.indicator].family];
-    const last = await lastCall(desk, c.m.market);
-    if (last) {
-      // One call per view. The market is called again only when our own estimate has moved, or the side has changed.
-      const moved = Math.abs(last.ourProbYes - c.est.p) >= DATA_RULES.callAgainWhenEstimateMovesBy || last.side !== choice.choice.side;
-      if (!moved) {
-        note("already called, and our estimate has not moved since");
-        continue;
-      }
-      if (now.getTime() - last.madeAt.getTime() < DATA_RULES.repeatEveryMinutes * 60_000) {
-        note("already called within the hour");
-        continue;
-      }
-    }
-    ready.push({ c, snap, terms, choice: choice.choice, desk });
-  }
-
-  // Largest edge first, so when several calls arrive together the paper book meets the strongest first.
-  ready.sort((x, y) => (y.choice.edge ?? 0) - (x.choice.edge ?? 0));
-  for (const { c, snap, terms, choice, desk } of ready) {
-    try {
-      const src = SOURCE_TITLE[INDICATORS[c.terms.indicator].source];
-      const res = await writeSingleCall(
-        {
-          desk,
+  const res = await callCandidates(
+    candidates.map((c) => {
+      const spec = INDICATORS[c.terms.indicator];
+      const src = SOURCE_TITLE[spec.source];
+      return {
+        target: c.m.market,
+        desk: FAMILY_DESK[spec.family],
+        p: c.est.p,
+        call: (snap: Snapshot, choice: SideChoice) => ({
+          desk: FAMILY_DESK[spec.family],
           ourProbYes: round4(c.est.p),
           reasons: reasonsText(c.terms, c.est, snap, choice),
-          sources: [
-            {
-              title: `${src.name}: ${INDICATORS[c.terms.indicator].name}, ${periodLabel(c.terms.period)}`,
-              url: src.url,
-              firstSeenAt: c.f.firstSeenAt.toISOString(),
-            },
-          ],
+          sources: [{ title: `${src.name}: ${spec.name}, ${periodLabel(c.terms.period)}`, url: src.url, firstSeenAt: c.f.firstSeenAt.toISOString() }],
           extra: {
             indicator: c.terms.indicator, subject: c.terms.subject, range: c.terms.range, needs: c.terms.needs,
             releaseDay: c.terms.releaseDay, daysToRelease: c.d, method: c.est.method, ...c.est.extra,
             minEdge: DATA_RULES.minEdgePerContract, referenceStake: DATA_RULES.referenceStake,
           },
-        },
-        snap,
-        terms,
-        choice,
-        clock(),
-      );
-      out.calls += 1;
-      if (res.repeat) out.repeats += 1;
-    } catch (e) {
-      if (e instanceof OutOfTime) throw e;
-      out.errors.push(`${c.m.market.marketId}: ${errorText(e)}`);
-    }
-  }
+        }),
+      };
+    }),
+    {
+      minEdge: DATA_RULES.minEdgePerContract, stake: DATA_RULES.referenceStake,
+      callAgainWhenEstimateMovesBy: DATA_RULES.callAgainWhenEstimateMovesBy, repeatEveryMinutes: DATA_RULES.repeatEveryMinutes,
+    },
+    opts,
+    hasTime,
+    clock,
+  );
+  out.looked = res.looked;
+  out.calls = res.calls;
+  out.repeats = res.repeats;
+  out.errors.push(...res.errors);
+  for (const [why, n] of Object.entries(res.noCall)) out.noCall[why] = (out.noCall[why] ?? 0) + n;
   return out;
 }

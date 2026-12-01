@@ -1,5 +1,6 @@
 import { BASE_RULES } from "@/desks/base/rules";
 import { DATA_RULES } from "@/desks/data/rules";
+import { WEATHER_RULES } from "@/desks/data/weatherRules";
 import { revalidatePath } from "next/cache";
 import { CATEGORIES } from "@/lib/categories";
 import { healthView, recentEvents, reportFailure, reportOk } from "@/lib/health";
@@ -272,6 +273,12 @@ export default async function SettingsPage() {
             hours. Inflation uses the Cleveland Fed nowcast and how far off it has been at the same distance from past
             releases; unemployment uses the percentiles the Chicago Fed publishes; GDP uses the Atlanta Fed&apos;s GDPNow
             and its published track record.
+          </li>
+          <li>
+            Weather: daily high and low temperature markets against the National Weather Service forecast for the same
+            station. The spread around a forecast is measured from this tool&apos;s own log of forecasts against the
+            readings later reported; no call is made until {WEATHER_RULES.minHistory} station-days are on record, once
+            the day has begun at the station, or more than {WEATHER_RULES.maxLeadHours} hours ahead.
           </li>
           <li>
             Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days

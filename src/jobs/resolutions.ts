@@ -1,5 +1,6 @@
 import { q } from "@/lib/db";
 import { errorText, logFallback } from "@/lib/health";
+import { HttpError, OutOfTime } from "@/lib/http";
 import { saveResolution } from "@/lib/store";
 import { pause, runJob, type JobContext, type JobResult } from "@/jobs/runner";
 import { fetchKalshiMarkets, parseKalshiResolution } from "@/venues/kalshi";
@@ -70,27 +71,59 @@ export async function resolutions(ctx: JobContext): Promise<JobResult> {
   const pDue = await dueMarkets("polyus", 500);
   let pChecked = 0;
   let pErr: string | null = null;
+  // One market's problem must not hold up the rest: it is noted, left
+  // unresolved, and checked again on a later run.
+  const noSettlement: string[] = [];
+  const pMisses: string[] = [];
+  let pSaved = 0;
   for (let i = 0; i < pDue.length && ctx.hasTime(5000); i += 50) {
     const batch = pDue.slice(i, i + 50);
     try {
       const res = await fetchPolyMarketBySlugs(batch, opts);
       for (const m of res.markets ?? []) {
         if (m.status !== "MARKET_STATUS_RESOLVED") continue;
-        const st = await fetchPolySettlement(m.slug, opts);
-        const r = parsePolyResolution(m, st);
-        if (r && (await saveResolution(r))) written += 1;
+        try {
+          const st = await fetchPolySettlement(m.slug, opts);
+          const r = parsePolyResolution(m, st);
+          if (r && (await saveResolution(r))) {
+            written += 1;
+            pSaved += 1;
+          }
+        } catch (e) {
+          if (e instanceof OutOfTime) throw e;
+          // The venue lists the market as resolved but has no settlement for it (HTTP 404).
+          if (e instanceof HttpError && e.status === 404) noSettlement.push(m.slug);
+          else pMisses.push(`${m.slug}: ${errorText(e)}`);
+        }
       }
       await markChecked("polyus", batch);
       pChecked += batch.length;
     } catch (e) {
+      if (e instanceof OutOfTime) throw e;
       pErr = errorText(e);
       break;
     }
   }
+  if (noSettlement.length) {
+    await logFallback(
+      "polyus.resolutions",
+      `${noSettlement.length} market(s) are marked resolved by Polymarket US but it has published no settlement for them; left unresolved and checked again later`,
+      { sample: noSettlement.slice(0, 5) },
+    );
+  }
+  const pDetail = {
+    checked: pChecked,
+    due: pDue.length,
+    resolvedWithoutSettlement: noSettlement.length,
+    errors: pMisses.length,
+    sampleErrors: pMisses.slice(0, 3),
+  };
+  // Failing when the list could not be read, or when every settlement read failed; isolated misses are listed.
+  const pFailing = pErr ?? (pMisses.length > 0 && pSaved === 0 ? pMisses.slice(0, 3).join(" | ") : null);
   health.push(
-    pErr
-      ? { source: "polyus.resolutions", ok: false, error: pErr }
-      : { source: "polyus.resolutions", ok: true, detail: { checked: pChecked, due: pDue.length } },
+    pFailing
+      ? { source: "polyus.resolutions", ok: false, error: pFailing, detail: pDetail }
+      : { source: "polyus.resolutions", ok: true, detail: pDetail },
   );
 
   const left = kDue.length - kChecked + (pDue.length - pChecked);

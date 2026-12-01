@@ -34,6 +34,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   "data.chicagofed": "Chicago Fed unemployment forecast",
   "data.gdpnow": "Atlanta Fed GDPNow estimate",
   "data.desk": "Data and forecasts desk (calls from public forecasts)",
+  "data.nws": "National Weather Service forecasts and daily climate reports",
+  "data.weather": "Weather part of the data desk (temperature markets)",
   "base.desks": "Baselines (always the market, long-shot fade, random pick)",
   ai: "AI model calls",
 };
@@ -102,6 +104,8 @@ export const EXPECTED_SOURCES: Record<string, number> = {
   "data.chicagofed": 120,
   "data.gdpnow": 120,
   "data.desk": 45,
+  "data.nws": 45,
+  "data.weather": 45,
   "base.desks": 90,
 };
 

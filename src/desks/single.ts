@@ -218,3 +218,106 @@ export async function lastQuotes(targets: Target[]): Promise<Map<string, { bid: 
   }
   return out;
 }
+
+// ---- from estimates to calls, the part every single-market desk shares ----
+
+export interface Candidate {
+  target: Target;
+  desk: string;
+  /** Our probability that the market resolves YES. */
+  p: number;
+  /** Builds the call once the side and fill are known. */
+  call: (snap: Snapshot, choice: SideChoice) => SingleCall;
+}
+
+export interface CallRule {
+  minEdge: number;
+  stake: number;
+  /** A market already called is called again only when our estimate has moved this much, or the side has changed... */
+  callAgainWhenEstimateMovesBy: number;
+  /** ...and then at most once in this many minutes. */
+  repeatEveryMinutes: number;
+}
+
+export interface CallOutcome {
+  looked: number;
+  calls: number;
+  repeats: number;
+  noCall: Record<string, number>;
+  errors: string[];
+}
+
+/**
+ * Take a desk's estimates to calls: a cheap first look at the last logged
+ * price, a live read of the order books that could matter, the side choice,
+ * the one-call-per-view rule, then the calls, largest edge first.
+ */
+export async function callCandidates(
+  cands: Candidate[],
+  rule: CallRule,
+  opts: GetOptions,
+  hasTime: () => boolean,
+  clock: () => Date = () => new Date(),
+): Promise<CallOutcome> {
+  const out: CallOutcome = { looked: 0, calls: 0, repeats: 0, noCall: {}, errors: [] };
+  const note = (why: string) => {
+    out.noCall[why] = (out.noCall[why] ?? 0) + 1;
+  };
+  const now = clock();
+  // A market with a logged price that leaves no room is not worth a live read.
+  const quotes = await lastQuotes(cands.map((c) => c.target));
+  const live = cands.filter((c) => {
+    const quote = quotes.get(key(c.target));
+    if (!quote || quote.bid === null || quote.ask === null) return true;
+    if (Math.max(c.p - quote.ask, quote.bid - c.p) >= rule.minEdge - 0.02) return true;
+    note("our estimate is inside the market's last logged price");
+    return false;
+  });
+  if (live.length === 0) return out;
+
+  const read = await readLive(live.map((c) => c.target), opts, hasTime);
+  out.errors.push(...read.errors);
+  const ready: { c: Candidate; snap: Snapshot; terms: FeeTerms; choice: SideChoice }[] = [];
+  for (const c of live) {
+    const snap = read.books.get(key(c.target));
+    const terms = read.fees.get(key(c.target));
+    if (!snap || !terms) {
+      note("order book could not be read");
+      continue;
+    }
+    out.looked += 1;
+    const choice = chooseSide(c.p, snap, terms, { minEdge: rule.minEdge, stake: rule.stake });
+    if (!choice.ok) {
+      note(choice.why);
+      continue;
+    }
+    const last = await lastCall(c.desk, c.target);
+    if (last) {
+      // One call per view. The market is called again only when our own estimate has moved, or the side has changed.
+      const moved = Math.abs(last.ourProbYes - c.p) >= rule.callAgainWhenEstimateMovesBy || last.side !== choice.choice.side;
+      if (!moved) {
+        note("already called, and our estimate has not moved since");
+        continue;
+      }
+      if (now.getTime() - last.madeAt.getTime() < rule.repeatEveryMinutes * 60_000) {
+        note("already called within the hour");
+        continue;
+      }
+    }
+    ready.push({ c, snap, terms, choice: choice.choice });
+  }
+
+  // Largest edge first, so when several calls arrive together the paper book meets the strongest first.
+  ready.sort((x, y) => (y.choice.edge ?? 0) - (x.choice.edge ?? 0));
+  for (const { c, snap, terms, choice } of ready) {
+    try {
+      const res = await writeSingleCall(c.call(snap, choice), snap, terms, choice, clock());
+      out.calls += 1;
+      if (res.repeat) out.repeats += 1;
+    } catch (e) {
+      if (e instanceof OutOfTime) throw e;
+      out.errors.push(`${c.target.marketId}: ${errorText(e)}`);
+    }
+  }
+  return out;
+}

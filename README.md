@@ -33,10 +33,16 @@ had already been logged when the call was made.
   table (`src/sources/chicagofed.ts`). Used for the unemployment rate.
 - Atlanta Fed GDPNow: its RSS feed (`src/sources/gdpnow.ts`). Used for GDP.
 
+- National Weather Service API (`src/sources/nws.ts`): each station's grid
+  forecast of the daily high and low, and the daily climate report with the
+  readings. Used for the daily temperature markets. The service gives one
+  number, not a spread, so the spread is measured from this tool's own log of
+  forecasts against readings; the weather desk only logs until it has 150
+  station-days of each kind (about a week).
+
 Not built, and why: CME FedWatch has no public data feed (its site refuses
 automated reads), there is no public nowcast for payrolls, and BLS's own API
-refuses unregistered callers from shared addresses. Weather (National Weather
-Service) is planned next: it needs its own forecast-error history first.
+refuses unregistered callers from shared addresses.
 
 ## Jobs (Vercel Cron, see `vercel.json`)
 
@@ -51,9 +57,10 @@ Service) is planned next: it needs its own forecast-error history first.
 | `gap-scan` | 5 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
 
 | `data` | 10 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
+| `weather` | 10 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 20 min | Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs the three no-skill baselines on it. Later runs the same day only carry on if the first was cut short. |
 
-Each job has a 40-second budget (60 for `data`, 150 for `pairs`), saves its place, and continues next run.
+Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
 each run writes a one-line summary to the Vercel logs (counts and errors).
@@ -79,6 +86,10 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   frozen yet, so every call is a trial.
 - Desks. Each is scored on its own line.
   - `gap`: cross-venue gaps (`src/desks/gap`, `src/rules/gap.ts`).
+  - `data.weather`: daily high and low temperature markets against the
+    Weather Service forecast for the station the rules name
+    (`src/desks/data/weather.ts`). No call once the day has begun at the
+    station.
   - `data.inflation`, `data.jobs`, `data.gdp`: public forecasts against the
     market (`src/desks/data`). `terms.ts` reads what each market needs from the
     venue's own fields with strict patterns and skips, with the reason, anything

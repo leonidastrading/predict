@@ -47,7 +47,10 @@ async function counts() {
 }
 
 export default async function Home() {
-  const [rows, c, ledger, forecasts] = await Promise.all([healthView(), counts(), buildLedger(), currentForecasts(40)]);
+  const [rows, c, ledger, allForecasts] = await Promise.all([healthView(), counts(), buildLedger(), currentForecasts(400)]);
+  // Station weather forecasts run to hundreds of rows; they are in the forecasts download.
+  const forecasts = allForecasts.filter((f) => !f.subject.startsWith("wx.")).slice(0, 40);
+  const weatherCount = allForecasts.length - allForecasts.filter((f) => !f.subject.startsWith("wx.")).length;
   const today = etDay();
   const todays = ledger.calls.filter((x) => etDay(x.madeAt) === today).reverse();
   const firstCalls = todays.filter((x) => x.repeatOf === null);
@@ -205,6 +208,8 @@ export default async function Home() {
       <p className="muted small">
         These are other people&apos;s public estimates, not results. A call may only use a forecast that had already
         been logged here when the call was made.
+        {weatherCount > 0 && <> Also followed: {weatherCount} or more station temperature forecasts from the National Weather Service.</>}{" "}
+        Everything logged is in the <a href="/api/export/forecasts">forecasts download</a> (CSV).
       </p>
 
       <h2>Data being logged</h2>

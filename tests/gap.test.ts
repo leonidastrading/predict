@@ -437,14 +437,16 @@ describe("one careful check for a whole ladder or list", () => {
   });
 
   // A three-rung gas-price ladder on both venues, plus one rung worded differently.
+  // Rungs of one ladder close at the same instant, as they do on the venues.
+  const GAS_CLOSE = inDays(6);
   const kGas = (rung: string, rules?: string): CatalogueRecord => ({
     ...market("kalshi", `KXGAS-26DEC07-${rung}`, `Will average gas prices be above $${rung}?`, `Above ${rung}`,
-      rules ?? `If the AAA national average price of regular gas on Dec 7, 2026 is above $${rung}, then the market resolves to Yes.`, inDays(6)),
+      rules ?? `If the AAA national average price of regular gas on Dec 7, 2026 is above $${rung}, then the market resolves to Yes.`, GAS_CLOSE),
     eventId: "KXGAS-26DEC07",
   });
   const pGas = (rung: string): CatalogueRecord => ({
     ...market("polyus", `gas-week-2026-12-07-gt${rung.replace(".", "pt")}`, `US Gas Prices This Week: Above $${rung}`, null,
-      `Resolves Yes if AAA's national average for regular gas on December 7, 2026 is above $${rung}.`, inDays(6)),
+      `Resolves Yes if AAA's national average for regular gas on December 7, 2026 is above $${rung}.`, GAS_CLOSE),
     raw: { question: "US Gas Prices This Week", title: `Above $${rung}` },
   });
   const rungs = ["3.4200", "3.4400", "3.4600"];
