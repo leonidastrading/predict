@@ -10,7 +10,9 @@ import { NEWS_RULES } from "@/desks/news/rules";
 import { STOCKTWITS_SYMBOLS, fetchSentiment, stocktwitsPage } from "@/sources/stocktwits";
 import { BSKY_TERMS, fetchBskyMentions } from "@/sources/apis";
 import { lagByFeed, spreadStudy, summarize } from "@/desks/news/spreads";
+import { fetchPageviews, looksLikeName, resolveArticle } from "@/sources/wikipedia";
 import { logLine } from "@/lib/log";
+import { q } from "@/lib/db";
 
 // The news job: read the public feeds and log new headlines; have the AI read
 // the fresh ones that could bear on a watched market; make the calls the
@@ -38,6 +40,48 @@ interface State {
   sentimentAt?: number;
   feeChangesAt?: number;
   spreadStudyAt?: number;
+  pageviewsAt?: number;
+}
+
+/** Most subjects looked up a day (two Wikimedia requests each). */
+const PAGEVIEW_SUBJECTS = 40;
+
+async function logPageviews(opts: { deadline: number }, hasTime: () => boolean): Promise<{ subjects: number; read: number; errors: string[] }> {
+  const rows = await q<{ venue: string; market_id: string; subtitle: string | null; title: string }>(
+    `SELECT m.venue, m.market_id, v.subtitle, v.title FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
+     WHERE m.watched AND NOT m.resolved AND m.category IN ('politics', 'culture')`,
+  );
+  const names = new Map<string, string[]>();
+  for (const r of rows) {
+    const name = looksLikeName(r.subtitle);
+    if (name) names.set(name, [...(names.get(name) ?? []), `${r.venue}:${r.market_id}`]);
+  }
+  const errors: string[] = [];
+  let read = 0;
+  for (const [name, markets] of [...names.entries()].slice(0, PAGEVIEW_SUBJECTS)) {
+    if (!hasTime()) break;
+    try {
+      const article = await resolveArticle(name, opts);
+      if (!article) continue;
+      const days = await fetchPageviews(article, 7, opts);
+      const last = days[days.length - 1];
+      if (!last) continue;
+      await saveForecast({
+        source: "wikipedia.pageviews",
+        subject: `pageviews:${article}`,
+        value: last.views,
+        unit: "views by people on the last full day",
+        detail: { name, day: last.day, last7: days, markets: markets.slice(0, 20) },
+        url: `https://en.wikipedia.org/wiki/${encodeURIComponent(article.replace(/ /g, "_"))}`,
+        sourceTime: new Date(`${last.day}T23:59:00Z`),
+      });
+      read += 1;
+    } catch (e) {
+      if (e instanceof OutOfTime) throw e;
+      errors.push(`${name}: ${errorText(e)}`);
+    }
+  }
+  return { subjects: Math.min(names.size, PAGEVIEW_SUBJECTS), read, errors };
 }
 
 async function logSentiment(opts: { deadline: number }): Promise<{ read: number; errors: string[] }> {
@@ -108,6 +152,18 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
     await ctx.saveState(state as Record<string, unknown>);
     const detail = { symbols: STOCKTWITS_SYMBOLS.length + BSKY_TERMS.length, read: s.read, makesCalls: SENTIMENT_RULES.makesCalls, errors: s.errors.length, sampleErrors: s.errors.slice(0, 3) };
     health.push(s.read === 0 ? { source: "sentiment.log", ok: false, error: s.errors.slice(0, 3).join(" | ") || "no reading", detail } : { source: "sentiment.log", ok: true, detail });
+  }
+
+  // 2a. Once a day: Wikipedia pageviews for the people named in watched politics and culture markets (logged only).
+  if (!state.pageviewsAt || now - state.pageviewsAt >= 24 * 3600_000) {
+    state.pageviewsAt = now;
+    await ctx.saveState(state as Record<string, unknown>);
+    const pv = await logPageviews(opts, () => ctx.hasTime(90_000));
+    health.push(
+      pv.read === 0 && pv.errors.length > 0
+        ? { source: "attention.wikipedia", ok: false, error: pv.errors.slice(0, 3).join(" | "), detail: pv }
+        : { source: "attention.wikipedia", ok: true, detail: pv },
+    );
   }
 
   // 2b. Once an hour: do prices widen around news? (a study from logged prices; no calls)
