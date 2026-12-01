@@ -9,7 +9,7 @@ import { getSettings, setSetting } from "@/lib/settings";
 import { fmtET } from "@/lib/time";
 import { HealthTable } from "@/components/HealthPanel";
 import { pickWatchlist } from "@/jobs/books";
-import { AI_PRICES, aiKeyPresent, spentOn } from "@/lib/ai";
+import { AI_PRICES, aiKeyPresent, spendByPurpose, spentOn } from "@/lib/ai";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
 import { GAP_RULES } from "@/rules/gap";
 import { MEASURE_RULES } from "@/rules/measures";
@@ -108,7 +108,7 @@ async function saveAi(form: FormData) {
 }
 
 export default async function SettingsPage() {
-  const [s, health, events, aiSpent] = await Promise.all([getSettings(), healthView(), recentEvents(40), spentOn()]);
+  const [s, health, events, aiSpent, spend] = await Promise.all([getSettings(), healthView(), recentEvents(40), spentOn(), spendByPurpose()]);
   const blockers = freezeBlockers();
   return (
     <>
@@ -272,6 +272,66 @@ export default async function SettingsPage() {
         </p>
         <button type="submit">Save AI settings</button>
       </form>
+
+      <h3>AI spend by category</h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>What it was for</th>
+              <th className="num">Today (ET)</th>
+              <th className="num">Last 7 days</th>
+              <th className="num">All time</th>
+              <th className="num">Failed requests</th>
+            </tr>
+          </thead>
+          <tbody>
+            {spend.length === 0 && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No AI requests yet.
+                </td>
+              </tr>
+            )}
+            {spend.map((r) => (
+              <tr key={r.purpose}>
+                <td>{r.label}</td>
+                <td className="num">
+                  ${r.today.toFixed(2)} <span className="muted small">({r.todayRequests})</span>
+                </td>
+                <td className="num">
+                  ${r.week.toFixed(2)} <span className="muted small">({r.weekRequests})</span>
+                </td>
+                <td className="num">
+                  ${r.all.toFixed(2)} <span className="muted small">({r.allRequests})</span>
+                </td>
+                <td className="num">{r.failed}</td>
+              </tr>
+            ))}
+            {spend.length > 0 && (
+              <tr>
+                <td>
+                  <strong>Total</strong>
+                </td>
+                <td className="num">
+                  <strong>${spend.reduce((a, r) => a + r.today, 0).toFixed(2)}</strong>
+                </td>
+                <td className="num">
+                  <strong>${spend.reduce((a, r) => a + r.week, 0).toFixed(2)}</strong>
+                </td>
+                <td className="num">
+                  <strong>${spend.reduce((a, r) => a + r.all, 0).toFixed(2)}</strong>
+                </td>
+                <td className="num">{spend.reduce((a, r) => a + r.failed, 0)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="small muted">
+        Request counts in brackets. Costs are worked out from token counts at Anthropic&apos;s list prices as of{" "}
+        {AI_PRICES.asOf}. A failed request (refused, or no usable answer) is still paid for and counted.
+      </p>
 
       <h2>Rules</h2>
       <div className="card small">

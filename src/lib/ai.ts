@@ -144,6 +144,53 @@ export async function spentOn(day: string = etDay(), purposePrefix?: string): Pr
   return Number(r?.s ?? 0);
 }
 
+/** Plain names for what each AI request was for. */
+export const AI_PURPOSE_LABEL: Record<string, string> = {
+  "gap.triage": "Cross-venue matching: first pass",
+  "gap.final": "Cross-venue matching: careful check",
+  "news.triage": "News: first pass",
+  "news.final": "News: careful reading",
+};
+
+export interface SpendRow {
+  purpose: string;
+  label: string;
+  today: number;
+  todayRequests: number;
+  week: number;
+  weekRequests: number;
+  all: number;
+  allRequests: number;
+  failed: number;
+}
+
+/** AI spend by purpose: today (ET), the last 7 days including today, and all time. */
+export async function spendByPurpose(day: string = etDay()): Promise<SpendRow[]> {
+  const rows = await q<{ purpose: string; today: string; today_n: string; week: string; week_n: string; all_usd: string; all_n: string; failed: string }>(
+    `SELECT purpose,
+       COALESCE(sum(cost_usd) FILTER (WHERE et_day = $1::date), 0)::text AS today,
+       count(*) FILTER (WHERE et_day = $1::date)::text AS today_n,
+       COALESCE(sum(cost_usd) FILTER (WHERE et_day > $1::date - 7), 0)::text AS week,
+       count(*) FILTER (WHERE et_day > $1::date - 7)::text AS week_n,
+       COALESCE(sum(cost_usd), 0)::text AS all_usd,
+       count(*)::text AS all_n,
+       count(*) FILTER (WHERE outcome <> 'ok')::text AS failed
+     FROM ai_usage GROUP BY purpose ORDER BY sum(cost_usd) DESC NULLS LAST`,
+    [day],
+  );
+  return rows.map((r) => ({
+    purpose: r.purpose,
+    label: AI_PURPOSE_LABEL[r.purpose] ?? r.purpose,
+    today: Number(r.today),
+    todayRequests: Number(r.today_n),
+    week: Number(r.week),
+    weekRequests: Number(r.week_n),
+    all: Number(r.all_usd),
+    allRequests: Number(r.all_n),
+    failed: Number(r.failed),
+  }));
+}
+
 /**
  * The daily cap is shared between the desks that use AI, so one cannot starve
  * the other: the news desk has its own share, and matching has the rest.

@@ -330,3 +330,4 @@ describe("rules version", () => {
     expect(contentHash({ ...m, fees: { ...m.fees, kalshi: { ...m.fees.kalshi, rateConfirmed: true } } })).not.toBe(base);
   });
 });
+
