@@ -81,6 +81,10 @@ export async function fetchBskyMentions(term: string, opts: GetOptions): Promise
 // GET https://api.stlouisfed.org/fred/series/observations with series_id,
 // api_key, file_type=json; output_type 4 = "Observations, Initial Release
 // Only"; values are strings, "." means missing. 120 requests a minute.
+// realtime_start and realtime_end default to today, and on a day with no new
+// release FRED answers 400 "No vintage dates exist for the specified real-time
+// period" (seen live, 2026-12-01), so first releases are asked for over the
+// whole real-time history.
 
 export const FRED_OBS = "https://api.stlouisfed.org/fred/series/observations";
 export const FRED_KEY = "FRED_API_KEY";
@@ -113,6 +117,6 @@ export function parseFred(j: { observations?: { date: string; value: string; rea
 
 /** First releases of a series, newest first. The key goes in the query string, so this URL is never logged. */
 export async function fetchFredFirstReleases(seriesId: string, opts: GetOptions, env: Env = process.env, limit = 24): Promise<FredObs[]> {
-  const url = `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json&output_type=4&sort_order=desc&limit=${limit}`;
+  const url = `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json&output_type=4&realtime_start=1776-07-04&realtime_end=9999-12-31&sort_order=desc&limit=${limit}`;
   return parseFred(await getJson(url, opts));
 }
