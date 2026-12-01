@@ -253,6 +253,8 @@ export interface CallRow {
   groupId: string | null;
   extra: Record<string, unknown>;
   closeTime: Date | null;
+  /** The venue's event the market belongs to, as logged at the call. */
+  eventId: string | null;
 }
 
 interface CallDbRow {
@@ -299,11 +301,12 @@ export function toCallRow(r: CallDbRow): CallRow {
     groupId: (r.group_id as string) ?? null,
     extra: (r.extra as Record<string, unknown>) ?? {},
     closeTime: r.close_time ? new Date(r.close_time as string) : null,
+    eventId: (r.event_id as string) ?? null,
   };
 }
 
 const CALL_SELECT = `
-  SELECT c.*, v.title, v.close_time
+  SELECT c.*, v.title, v.close_time, v.event_id
   FROM calls c JOIN market_versions v ON v.id = c.market_version_id`;
 
 export async function loadCalls(): Promise<CallRow[]> {

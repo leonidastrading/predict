@@ -9,6 +9,9 @@
   --bad: #b3261e;
   --warn: #8a5a00;
   --chip: #f0f0ec;
+  /* Chart series, checked for colour-blind separation on each surface: ours, then the market. */
+  --series-1: #2f5fd0;
+  --series-2: #f47230;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -24,6 +27,8 @@
     --bad: #ff8a80;
     --warn: #e0b45a;
     --chip: #25282c;
+    --series-1: #338ced;
+    --series-2: #e76624;
     color-scheme: dark;
   }
 }
@@ -38,6 +43,8 @@
   --bad: #ff8a80;
   --warn: #e0b45a;
   --chip: #25282c;
+  --series-1: #338ced;
+  --series-2: #e76624;
   color-scheme: dark;
 }
 
@@ -103,3 +110,7 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 svg.chart { width: 100%; height: auto; display: block; }
 svg.chart .grid line { stroke: var(--border); }
 svg.chart text { fill: var(--muted); font-size: 11px; }
+svg.chart text.label { fill: var(--text); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; margin: 4px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.smallmultiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }

@@ -12,6 +12,7 @@ import { pickWatchlist } from "@/jobs/books";
 import { AI_PRICES, aiKeyPresent, spentOn } from "@/lib/ai";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
 import { GAP_RULES } from "@/rules/gap";
+import { MEASURE_RULES } from "@/rules/measures";
 import { SCORING_RULES } from "@/rules/scoring";
 import { RULES_FROZEN, freezeBlockers, rulesVersion } from "@/rules/version";
 
@@ -85,6 +86,9 @@ async function saveBook(form: FormData) {
       desks: list("desks"),
       categories: CATEGORIES.filter((c) => form.get(`cat_${c}`) === "on"),
       includeNotTradableInMi: form.get("includeNotTradableInMi") === "on",
+      startingCash: n("startingCash", 100, 10_000_000),
+      minEdge: Math.round(n("minEdgeCents", 0, 50) * 10) / 1000,
+      maxOpen: Math.round(n("maxOpen", 0, 100_000)),
     },
     "changed on the Settings page",
   );
@@ -202,7 +206,23 @@ export default async function SettingsPage() {
             Desks to take (comma-separated; empty means all)
             <input name="desks" defaultValue={s.book.desks.join(", ")} placeholder="gap" />
           </label>
+          <label>
+            Starting paper cash ($)
+            <input name="startingCash" type="number" step="100" defaultValue={s.book.startingCash} />
+          </label>
+          <label>
+            Smallest edge to take (cents a contract after fees; 0 takes every call)
+            <input name="minEdgeCents" type="number" step="0.5" defaultValue={Math.round(s.book.minEdge * 1000) / 10} />
+          </label>
+          <label>
+            Most positions open at once (0 means no limit)
+            <input name="maxOpen" type="number" step="1" defaultValue={s.book.maxOpen} />
+          </label>
         </div>
+        <p className="small muted">
+          A position the book cannot pay for from its paper cash is skipped; the money comes back when the position
+          settles, never before.
+        </p>
         <p className="small" style={{ marginBottom: 4 }}>
           Categories to take (none ticked means all):
         </p>
@@ -309,6 +329,14 @@ export default async function SettingsPage() {
           <li>
             Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is
             counted but scored once.
+          </li>
+          <li>
+            Judging a call: Brier score and log loss against the market&apos;s midpoint at the moment of the call; hit
+            rate; calibration in {MEASURE_RULES.calibration.bins} equal bins; closing line value (
+            {MEASURE_RULES.closingLine.what}); the earlier and later half of each desk&apos;s results; and a luck test (
+            {MEASURE_RULES.luckTest.tries.toLocaleString("en-US")}{" "}
+            tries of random sides on the same calls, where {MEASURE_RULES.luckTest.groups}, with a verdict only from{" "}
+            {MEASURE_RULES.luckTest.minGroups} separate events up).
           </li>
         </ul>
         {blockers.length > 0 && <p style={{ marginBottom: 0 }}>Before the rules can be frozen: {blockers.join(" ")}</p>}

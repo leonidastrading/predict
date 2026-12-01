@@ -3,14 +3,25 @@ import { deskLabel } from "@/lib/desks";
 import { buildLedger } from "@/lib/ledger";
 import { pct, usd } from "@/lib/num";
 import { fmtET } from "@/lib/time";
+import { CalibrationChart } from "@/components/CalibrationChart";
 import { EquityChart } from "@/components/EquityChart";
 import { TradeTable, type TradeRow } from "@/components/TradeTable";
+import { MEASURE_RULES } from "@/rules/measures";
 import { RULES_FROZEN, freezeBlockers, rulesVersion } from "@/rules/version";
 import { VENUE_LABEL, type Venue } from "@/venues/types";
+import type { DeskLine } from "@/lib/ledger";
 
 export const dynamic = "force-dynamic";
 
 const f4 = (n: number | null) => (n === null ? "none yet" : n.toFixed(4));
+/** Dollars per contract as signed cents: 0.034 -> "+3.4¢". */
+const cents = (v: number | null) => (v === null ? "none yet" : `${v >= 0 ? "+" : "-"}${Math.abs(v * 100).toFixed(1)}¢`);
+
+function luckText(d: DeskLine): string {
+  if (!d.luck) return d.luckNote;
+  const l = d.luck;
+  return `${l.verdict}: random sides did at least as well in ${pct(l.share)} of ${l.tries.toLocaleString("en-US")} tries (${l.groups} separate event${l.groups === 1 ? "" : "s"}, ${l.calls} call${l.calls === 1 ? "" : "s"})`;
+}
 
 export default async function ScoreboardPage() {
   const l = await buildLedger();
@@ -105,6 +116,120 @@ export default async function ScoreboardPage() {
         together, so a desk&apos;s line can swing a lot on one release.
       </p>
 
+      <h2>Desks: hits, the closing line and luck</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Desk</th>
+              <th className="num">Hit rate</th>
+              <th className="num">Closing line value</th>
+              <th className="num">Closed above what we paid</th>
+              <th className="num">Move so far (still open)</th>
+              <th>Luck test</th>
+            </tr>
+          </thead>
+          <tbody>
+            {l.desks.length === 0 && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  No calls yet.
+                </td>
+              </tr>
+            )}
+            {l.desks.map((d) => (
+              <tr key={d.desk}>
+                <td>{deskLabel(d.desk)}</td>
+                <td className="num">{d.hitRate === null ? "none yet" : `${pct(d.hitRate)} of ${d.scored}`}</td>
+                <td className="num">{d.clvCalls === 0 ? "none yet" : `${cents(d.clvMean)} (${d.clvCalls})`}</td>
+                <td className="num">{d.clvBeat === null ? "none yet" : pct(d.clvBeat)}</td>
+                <td className="num">{d.moveCalls === 0 ? "none yet" : `${cents(d.moveMean)} (${d.moveCalls})`}</td>
+                <td className="small">{luckText(d)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        Hit rate: the share of scored calls whose side won. Closing line value: our side&apos;s midpoint in the last
+        two-sided price logged before the market closed, less what we paid, in cents a contract, before fees. Above zero
+        means the market closed where we were heading. &quot;Move so far&quot; is the same yardstick on markets still
+        open, at the latest logged price; it is not final. These prices are read after the call and only measure it;
+        they never change it. Luck test: random sides on the same calls, at the prices and depth logged on them, after
+        fees. Calls on one release, one station and day, or one event share a coin, so forty rungs of one release count
+        as one bet. It gives a verdict only with at least {MEASURE_RULES.luckTest.minGroups} separate events.
+      </p>
+
+      <h2>Calibration</h2>
+      <p className="small muted">
+        For each tenth of what a desk said, how often YES happened. Points on the dashed line mean the chances were
+        right. The market&apos;s price on the same calls is drawn the same way, so the two can be compared. Bigger points
+        stand for more calls. The baselines are left out: their probability is the market&apos;s price.
+      </p>
+      {l.desks.filter((d) => d.scored > 0 && !d.baseline).length === 0 ? (
+        <div className="note muted">No results yet. The charts fill in as markets settle.</div>
+      ) : (
+        <div className="smallmultiples">
+          {l.desks
+            .filter((d) => d.scored > 0 && !d.baseline)
+            .map((d) => (
+              <CalibrationChart key={d.desk} title={deskLabel(d.desk)} ours={d.calibration.ours} market={d.calibration.market} />
+            ))}
+        </div>
+      )}
+
+      <h2>Does it hold up? The earlier and the later half</h2>
+      {l.desks.every((d) => d.halves === null) ? (
+        <div className="note muted">
+          A desk needs at least {MEASURE_RULES.halves.minCalls} scored calls before its results are split in two.
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Desk</th>
+                <th>Half</th>
+                <th className="num">Calls</th>
+                <th>Made</th>
+                <th className="num">Brier, ours</th>
+                <th className="num">Brier, market</th>
+                <th className="num">Beat the market</th>
+                <th className="num">Hit rate</th>
+                <th className="num">Profit or loss at the logged fills</th>
+              </tr>
+            </thead>
+            <tbody>
+              {l.desks.flatMap((d) =>
+                d.halves
+                  ? (["earlier", "later"] as const).map((h) => {
+                      const x = d.halves![h];
+                      return (
+                        <tr key={`${d.desk}-${h}`}>
+                          <td>{deskLabel(d.desk)}</td>
+                          <td>{h}</td>
+                          <td className="num">{x.calls}</td>
+                          <td className="small">
+                            {fmtET(x.from)} to {fmtET(x.to)}
+                          </td>
+                          <td className="num">{f4(x.brierOurs)}</td>
+                          <td className="num">{f4(x.brierMarket)}</td>
+                          <td className="num">{d.baseline ? "ties by design" : pct(x.beatMarket)}</td>
+                          <td className="num">{pct(x.hitRate)}</td>
+                          <td className="num">{x.refStaked > 0 ? usd(x.refPnl) : "none"}</td>
+                        </tr>
+                      );
+                    })
+                  : [],
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">
+        Scored calls in the order they were made, split into two equal halves. An edge that is real should show in both.
+      </p>
+
       <h2>Desks: the paper results</h2>
       <div className="table-wrap">
         <table>
@@ -178,7 +303,10 @@ export default async function ScoreboardPage() {
 
       <h2>Paper book</h2>
       <p className="small">
-        ${l.book.positionDollars} a position, at most {l.book.maxNewPerDay} new positions a day,{" "}
+        Starting with {usd(l.book.startingCash, 0)} of paper cash; ${l.book.positionDollars} a position, at most{" "}
+        {l.book.maxNewPerDay} new positions a day
+        {l.book.maxOpen > 0 ? `, at most ${l.book.maxOpen} open at once` : ""}
+        {l.book.minEdge > 0 ? `, only calls with an edge of at least ${(l.book.minEdge * 100).toFixed(1)}¢ a contract` : ""},{" "}
         {l.book.desks.length ? `desks: ${l.book.desks.map(deskLabel).join(", ")}` : "all desks except the baselines"},{" "}
         {l.book.categories.length ? `categories: ${l.book.categories.join(", ")}` : "all categories"}. These are settings,
         not rules: change them in <Link href="/settings">Settings</Link> and the book is re-run from the same calls.
@@ -186,7 +314,14 @@ export default async function ScoreboardPage() {
       <div className="grid">
         <div className="card">
           <div className="stat">{usd(l.totals.pnl)}</div>
-          <div className="muted small">profit or loss after fees, closed positions</div>
+          <div className="muted small">
+            profit or loss after fees, closed positions
+            {l.totals.returnOnStart !== null ? ` (${pct(l.totals.returnOnStart, 1)} of the starting cash)` : ""}
+          </div>
+        </div>
+        <div className="card">
+          <div className="stat">{usd(l.totals.cash)}</div>
+          <div className="muted small">paper cash now, with open positions at what they cost</div>
         </div>
         <div className="card">
           <div className="stat">
@@ -214,7 +349,8 @@ export default async function ScoreboardPage() {
       )}
       <p className="small">
         Downloads: <a href="/api/export/calls">calls</a> · <a href="/api/export/ledger">ledger</a> ·{" "}
-        <a href="/api/export/book">paper book</a> (CSV). As of {fmtET(l.asOf)}.
+        <a href="/api/export/book">paper book</a> · <a href="/api/export/scoreboard">scoreboard</a> ·{" "}
+        <a href="/api/export/calibration">calibration</a> (CSV). As of {fmtET(l.asOf)}.
       </p>
     </>
   );

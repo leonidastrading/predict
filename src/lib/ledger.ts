@@ -5,17 +5,48 @@ import { etDay } from "@/lib/time";
 import { GAP_RULES, lockedGap } from "@/rules/gap";
 import { paperBuy, type BookView } from "@/rules/fill";
 import { payoutPerContract, scoreCall, type CallScore } from "@/rules/scoring";
+import {
+  MEASURE_RULES,
+  calibrationBins,
+  closingLineValue,
+  entryPrice,
+  luckGroup,
+  luckTest,
+  sideMid,
+  sideWon,
+  type CalBin,
+  type LuckCall,
+  type LuckResult,
+} from "@/rules/measures";
 import { RULES_FROZEN } from "@/rules/version";
 import { isBaselineDesk } from "@/desks/base/rules";
 
 // THE LEDGER. Every page and every export reads this one computation, so the
-// numbers can never disagree. It is a pure function of three things:
+// numbers can never disagree. It is a pure function of four things:
 //   1. the calls as logged (never edited),
 //   2. the results the venues published,
-//   3. the paper-book settings.
+//   3. the prices this tool logged up to each market's close (for the closing
+//      line only),
+//   4. the paper-book settings.
 // Scoring a call uses only numbers recorded on the call at the moment it was
-// made, plus the published result. Changing the book settings re-runs the
-// book; it never changes a call or its score.
+// made, plus the published result. The closing price is a yardstick read after
+// the fact; it never changes a call or its score. Changing the book settings
+// re-runs the book; it never changes a call or its score either.
+
+/** A two-sided price this tool logged. */
+export interface PriceMark {
+  yesMid: number;
+  readAt: Date;
+}
+
+export interface MarketMarks {
+  /** When trading ended: the earlier of the close time and the first published result. Null while open. */
+  closedAt: Date | null;
+  /** The last two-sided price logged at or before the close. */
+  close: PriceMark | null;
+  /** The latest two-sided price logged (for a market still open). */
+  latest: PriceMark | null;
+}
 
 export interface ResolutionInfo {
   outcome: "yes" | "no" | "scalar" | "disputed" | "void";
@@ -34,6 +65,23 @@ export interface LedgerCall extends CallRow {
   trial: boolean;
   /** Profit or loss of the fill logged on the call, after its fee; null until resolved. */
   referencePnl: number | null;
+  /** For a scored call: did the side bought win? */
+  hit: boolean | null;
+  /** What our side cost on the call: the average fill, else the best ask. */
+  entryPrice: number | null;
+  /** The last two-sided YES midpoint logged before the market closed. */
+  closeYesMid: number | null;
+  closeReadAt: Date | null;
+  /** Closing line value, dollars per contract: our side's closing midpoint minus what we paid. */
+  clv: number | null;
+  /** Why there is no closing line value; empty when there is one. */
+  clvReason: string;
+  /** For a market still open: our side's latest logged midpoint minus what we paid. Not final. */
+  moveSoFar: number | null;
+  latestYesMid: number | null;
+  latestReadAt: Date | null;
+  /** Calls in one group share one coin in the luck test. */
+  luckGroup: string;
 }
 
 export interface PositionLeg {
@@ -56,7 +104,10 @@ export type SkipReason =
   | "not tradable in Michigan"
   | "daily limit reached"
   | "already holding this market"
-  | "no fill at this size";
+  | "edge below the book's minimum"
+  | "too many positions open"
+  | "no fill at this size"
+  | "not enough cash";
 
 export interface Position {
   key: string;
@@ -109,6 +160,34 @@ export interface DeskLine {
   staked: number;
   fees: number;
   pnl: number;
+  /** Scored calls whose side won, and their share. */
+  hits: number;
+  hitRate: number | null;
+  /** Closing line value over the calls that have one (dollars per contract). */
+  clvCalls: number;
+  clvMean: number | null;
+  /** Share of those calls where the market closed above what we paid. */
+  clvBeat: number | null;
+  /** The same yardstick so far, for calls on markets still open. Not final. */
+  moveCalls: number;
+  moveMean: number | null;
+  calibration: { ours: CalBin[]; market: CalBin[] };
+  halves: { earlier: HalfLine; later: HalfLine } | null;
+  /** Null for the gap desk (a locked pair, not a bet on direction), the baselines, and desks with no results. */
+  luck: LuckResult | null;
+  luckNote: string;
+}
+
+export interface HalfLine {
+  calls: number;
+  from: Date;
+  to: Date;
+  brierOurs: number | null;
+  brierMarket: number | null;
+  beatMarket: number | null;
+  hitRate: number | null;
+  refStaked: number;
+  refPnl: number;
 }
 
 export interface EquityPoint {
@@ -131,23 +210,41 @@ export interface Ledger {
    * its logged fill, in the order the results came in.
    */
   benchmarks: { desk: string; equity: EquityPoint[] }[];
-  totals: { calls: number; scored: number; open: number; closed: number; pnl: number; fees: number; staked: number };
+  totals: {
+    calls: number;
+    scored: number;
+    open: number;
+    closed: number;
+    pnl: number;
+    fees: number;
+    staked: number;
+    startingCash: number;
+    /** Paper cash now: the start, plus settled payouts, less what open positions cost. */
+    cash: number;
+    /** Profit or loss on closed positions as a share of the starting cash. */
+    returnOnStart: number | null;
+  };
 }
 
 const key = (venue: string, marketId: string) => `${venue}|${marketId}`;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const mean6 = (xs: number[]) => {
+  const m = mean(xs);
+  return m === null ? null : round6(m);
+};
 
 function bookOf(c: CallRow): BookView {
   return { yesBids: c.yesBids, yesAsks: c.yesAsks };
 }
 
-/** Pure: calls + published results + book settings -> the whole ledger. */
+/** Pure: calls + published results + book settings (+ logged closing prices) -> the whole ledger. */
 export function computeLedger(
   calls: CallRow[],
   resolutions: Map<string, ResolutionInfo>,
   book: BookSettings,
   asOf: Date = new Date(),
+  marks: Map<string, MarketMarks> = new Map(),
 ): Ledger {
   const ordered = [...calls].sort((a, b) => a.madeAt.getTime() - b.madeAt.getTime() || a.id - b.id);
   const repeatCount = new Map<number, number>();
@@ -168,7 +265,39 @@ export function computeLedger(
       const pay = payoutPerContract(c.side, resolution.outcome, resolution.settlementValue);
       if (pay !== null) referencePnl = round6(c.fillContracts * pay - c.fillCost - c.fillFee);
     }
-    return { ...c, resolution, score, repeats: repeatCount.get(c.id) ?? 0, trial: !RULES_FROZEN, referencePnl };
+
+    // The closing line: a yardstick read after the fact, never an input to the call.
+    const entry = entryPrice(c);
+    const mk = marks.get(key(c.venue, c.marketId)) ?? null;
+    let clv: number | null = null;
+    let clvReason = "";
+    let moveSoFar: number | null = null;
+    if (c.repeatOf !== null) clvReason = "repeat";
+    else if (entry === null) clvReason = "nothing to buy at the call";
+    else if (!mk || mk.closedAt === null) {
+      clvReason = "market still open";
+      if (mk?.latest) moveSoFar = round6(sideMid(c.side, mk.latest.yesMid) - entry);
+    } else if (!mk.close) clvReason = "no two-sided price logged before the close";
+    else clv = closingLineValue(c.side, entry, mk.close.yesMid);
+
+    return {
+      ...c,
+      resolution,
+      score,
+      repeats: repeatCount.get(c.id) ?? 0,
+      trial: !RULES_FROZEN,
+      referencePnl,
+      hit: score.scored && score.y !== null ? sideWon(c.side, score.y) : null,
+      entryPrice: entry,
+      closeYesMid: mk?.closedAt ? (mk.close?.yesMid ?? null) : null,
+      closeReadAt: mk?.closedAt ? (mk.close?.readAt ?? null) : null,
+      clv,
+      clvReason,
+      moveSoFar,
+      latestYesMid: mk?.latest?.yesMid ?? null,
+      latestReadAt: mk?.latest?.readAt ?? null,
+      luckGroup: luckGroup(c),
+    };
   });
 
   // ---- 2. run the paper book over the calls, in time order ----
@@ -208,8 +337,18 @@ export function computeLedger(
   const sortedIdeas = [...ideas.entries()].sort(
     (a, b) => a[1][0]!.madeAt.getTime() - b[1][0]!.madeAt.getTime() || a[1][0]!.id - b[1][0]!.id,
   );
+  // Paper cash: spent when a position opens, paid back when it settles, never before.
+  let cash = book.startingCash;
+  const payouts: { at: number; amount: number }[] = [];
   for (const [k, legs] of sortedIdeas) {
     const first = legs[0]!;
+    const t = first.madeAt.getTime();
+    for (let i = payouts.length - 1; i >= 0; i--) {
+      if (payouts[i]!.at <= t) {
+        cash = round6(cash + payouts[i]!.amount);
+        payouts.splice(i, 1);
+      }
+    }
     const skip = (reason: SkipReason) =>
       skipped.push({ key: k, desk: first.desk, at: first.madeAt, callIds: legs.map((l) => l.id), reason });
     if (book.desks.length && !book.desks.includes(first.desk)) {
@@ -237,6 +376,18 @@ export function computeLedger(
     if ((openedPerDay.get(day) ?? 0) >= book.maxNewPerDay) {
       skip("daily limit reached");
       continue;
+    }
+    const edge = Math.min(...legs.map((l) => l.edgeAfterFees ?? Number.NEGATIVE_INFINITY));
+    if (book.minEdge > 0 && !(edge >= book.minEdge - 1e-9)) {
+      skip("edge below the book's minimum");
+      continue;
+    }
+    if (book.maxOpen > 0) {
+      const openNow = positions.filter((p) => p.closedAt === null || p.closedAt.getTime() > t).length;
+      if (openNow >= book.maxOpen) {
+        skip("too many positions open");
+        continue;
+      }
     }
 
     // Size the position from the depth recorded on the call(s): nothing newer.
@@ -279,6 +430,11 @@ export function computeLedger(
       skip("no fill at this size");
       continue;
     }
+    const outlay = round6(posLegs.reduce((s, l) => s + l.cost + l.fee, 0));
+    if (outlay > cash + 1e-9) {
+      skip("not enough cash");
+      continue;
+    }
     const p: Position = {
       key: k,
       desk: first.desk,
@@ -295,6 +451,8 @@ export function computeLedger(
     };
     closePosition(p);
     positions.push(p);
+    cash = round6(cash - outlay);
+    if (p.status === "closed" && p.payout !== null && p.closedAt) payouts.push({ at: p.closedAt.getTime(), amount: p.payout });
     openedPerDay.set(day, (openedPerDay.get(day) ?? 0) + 1);
     for (const l of legs) holding.set(`${l.desk}|${key(l.venue, l.marketId)}`, p);
   }
@@ -314,6 +472,47 @@ export function computeLedger(
     const ps = positions.filter((p) => p.desk === desk);
     const closed = ps.filter((p) => p.status === "closed");
     const ref = cs.filter((c) => c.referencePnl !== null);
+    const hits = scored.filter((c) => c.hit).length;
+    const withClv = cs.filter((c) => c.clv !== null);
+    const withMove = cs.filter((c) => c.moveSoFar !== null);
+    const half = (xs: LedgerCall[]): HalfLine => {
+      const r = xs.filter((c) => c.referencePnl !== null);
+      return {
+        calls: xs.length,
+        from: xs[0]!.madeAt,
+        to: xs[xs.length - 1]!.madeAt,
+        brierOurs: mean(xs.map((c) => c.score.brierOurs!)),
+        brierMarket: mean(xs.map((c) => c.score.brierMarket!)),
+        beatMarket: xs.filter((c) => c.score.beatMarket).length / xs.length,
+        hitRate: xs.filter((c) => c.hit).length / xs.length,
+        refStaked: round6(r.reduce((s, c) => s + c.fillCost + c.fillFee, 0)),
+        refPnl: round6(r.reduce((s, c) => s + (c.referencePnl ?? 0), 0)),
+      };
+    };
+    const mid = Math.floor(scored.length / 2);
+    let luck: LuckResult | null = null;
+    let luckNote = "";
+    if (desk === "gap") luckNote = "not a bet on direction: each idea is a locked pair across two venues";
+    else if (isBaselineDesk(desk)) luckNote = "a baseline";
+    else {
+      const luckCalls: LuckCall[] = scored
+        .filter((c) => c.referencePnl !== null && c.resolution)
+        .map((c) => {
+          const other = c.side === "yes" ? "no" : "yes";
+          const staked = round6(c.fillCost + c.fillFee);
+          const fill = paperBuy(other, bookOf(c), c.feeTerms, { maxDollars: staked });
+          const pay = payoutPerContract(other, c.resolution!.outcome, c.resolution!.settlementValue) ?? 0;
+          return {
+            group: c.luckGroup,
+            pnl: c.referencePnl!,
+            staked,
+            otherPnl: round6(fill.contracts * pay - fill.cost - fill.fee),
+            otherStaked: round6(fill.cost + fill.fee),
+          };
+        });
+      luck = luckTest(luckCalls, `${desk}|${scored.map((c) => c.id).join(",")}`);
+      if (!luck) luckNote = "no results yet";
+    }
     return {
       desk,
       baseline: isBaselineDesk(desk),
@@ -335,6 +534,21 @@ export function computeLedger(
       staked: round6(ps.reduce((s, p) => s + p.cost + p.fees, 0)),
       fees: round6(ps.reduce((s, p) => s + p.fees, 0)),
       pnl: round6(closed.reduce((s, p) => s + (p.pnl ?? 0), 0)),
+      hits,
+      hitRate: scored.length ? hits / scored.length : null,
+      clvCalls: withClv.length,
+      clvMean: mean6(withClv.map((c) => c.clv!)),
+      clvBeat: withClv.length ? withClv.filter((c) => c.clv! > 0).length / withClv.length : null,
+      moveCalls: withMove.length,
+      moveMean: mean6(withMove.map((c) => c.moveSoFar!)),
+      calibration: {
+        ours: calibrationBins(scored.map((c) => ({ p: c.ourProbYes, y: c.score.y! }))),
+        market: calibrationBins(scored.map((c) => ({ p: c.yesMid!, y: c.score.y! }))),
+      },
+      halves:
+        scored.length >= MEASURE_RULES.halves.minCalls ? { earlier: half(scored.slice(0, mid)), later: half(scored.slice(mid)) } : null,
+      luck,
+      luckNote,
     };
   });
 
@@ -379,8 +593,63 @@ export function computeLedger(
       pnl: running,
       fees: round6(positions.reduce((s, p) => s + p.fees, 0)),
       staked: round6(positions.reduce((s, p) => s + p.cost + p.fees, 0)),
+      startingCash: book.startingCash,
+      cash: round6(
+        book.startingCash +
+          running -
+          positions.filter((p) => p.status === "open").reduce((s, p) => s + p.cost + p.fees, 0),
+      ),
+      returnOnStart: book.startingCash > 0 ? running / book.startingCash : null,
     },
   };
+}
+
+/**
+ * For every market with a call: when trading ended (if it has), the last
+ * two-sided price this tool logged before that, and the latest one. Only the
+ * tool's own logged snapshots are used.
+ */
+export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, MarketMarks>> {
+  const rows = await q<{
+    venue: string;
+    market_id: string;
+    end_at: Date | null;
+    yes_bid: string | null;
+    yes_ask: string | null;
+    read_at: Date | null;
+  }>(
+    `WITH mk AS (SELECT DISTINCT venue, market_id FROM calls),
+     ends AS (
+       SELECT mk.venue, mk.market_id, LEAST(m.close_time, r.first_seen) AS end_at
+       FROM mk
+       LEFT JOIN markets m ON m.venue = mk.venue AND m.market_id = mk.market_id
+       LEFT JOIN LATERAL (
+         SELECT min(seen_at) AS first_seen FROM resolutions r
+         WHERE r.venue = mk.venue AND r.market_id = mk.market_id
+       ) r ON true
+     )
+     SELECT e.venue, e.market_id, e.end_at, s.yes_bid, s.yes_ask, s.read_at
+     FROM ends e
+     LEFT JOIN LATERAL (
+       SELECT yes_bid, yes_ask, read_at FROM price_snapshots s
+       WHERE s.venue = e.venue AND s.market_id = e.market_id
+         AND s.read_at <= LEAST(COALESCE(e.end_at, $1::timestamptz), $1::timestamptz)
+         AND s.yes_bid > 0 AND s.yes_ask < 1 AND s.yes_ask >= s.yes_bid
+       ORDER BY s.read_at DESC
+       LIMIT 1
+     ) s ON true`,
+    [asOf],
+  );
+  const out = new Map<string, MarketMarks>();
+  for (const r of rows) {
+    const mark: PriceMark | null =
+      r.read_at && r.yes_bid !== null && r.yes_ask !== null
+        ? { yesMid: Math.round(((Number(r.yes_bid) + Number(r.yes_ask)) / 2) * 1e4) / 1e4, readAt: r.read_at }
+        : null;
+    const closed = r.end_at !== null && r.end_at.getTime() <= asOf.getTime();
+    out.set(key(r.venue, r.market_id), { closedAt: closed ? r.end_at : null, close: closed ? mark : null, latest: mark });
+  }
+  return out;
 }
 
 /** The latest published result for each market that has a call. */
@@ -415,6 +684,12 @@ export async function loadResolutionsForCalls(): Promise<Map<string, ResolutionI
 
 /** The one entry point for pages and exports. */
 export async function buildLedger(): Promise<Ledger> {
-  const [calls, resolutions, settings] = await Promise.all([loadCalls(), loadResolutionsForCalls(), getSettings()]);
-  return computeLedger(calls, resolutions, settings.book);
+  const asOf = new Date();
+  const [calls, resolutions, settings, marks] = await Promise.all([
+    loadCalls(),
+    loadResolutionsForCalls(),
+    getSettings(),
+    loadMarks(asOf),
+  ]);
+  return computeLedger(calls, resolutions, settings.book, asOf, marks);
 }

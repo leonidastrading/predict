@@ -52,6 +52,12 @@ export interface BookSettings {
   categories: string[];
   /** Take markets that are not tradable in Michigan (sports study). Off by default. */
   includeNotTradableInMi: boolean;
+  /** Paper money the book starts with. A position it cannot pay for is skipped; money comes back when a position settles. */
+  startingCash: number;
+  /** Take only calls whose edge after fees is at least this, dollars per contract. 0 takes every call. */
+  minEdge: number;
+  /** Most positions open at the same time. 0 means no limit. */
+  maxOpen: number;
 }
 
 export interface SettingsShape {
@@ -73,7 +79,16 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   watch: { maxWatched: 300, minVolume24h: 50, maxDaysToClose: 120, minHoursToClose: 6, includeSports: false },
   catalogue: { includeSports: false },
   ai: { dailyCapUsd: 5, newsShare: 0.2, triageModel: "claude-haiku-5-5", finalModel: "claude-opus-5-5" },
-  book: { positionDollars: 100, maxNewPerDay: 10, desks: [], categories: [], includeNotTradableInMi: false },
+  book: {
+    positionDollars: 100,
+    maxNewPerDay: 10,
+    desks: [],
+    categories: [],
+    includeNotTradableInMi: false,
+    startingCash: 10_000,
+    minEdge: 0,
+    maxOpen: 0,
+  },
 };
 
 export async function getSettings(): Promise<SettingsShape> {

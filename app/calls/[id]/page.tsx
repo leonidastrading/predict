@@ -209,6 +209,20 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
           Not scored{c.score.reason ? `: ${c.score.reason}` : ""}.
         </p>
       )}
+      {c.hit !== null && <p className="small">The side bought {c.hit ? "won" : "lost"}.</p>}
+      <p className="small">
+        Closing line:{" "}
+        {c.clv !== null
+          ? `the last two-sided price logged before the close (${fmtET(c.closeReadAt)}) put our side at ${cents(
+              c.side === "yes" ? c.closeYesMid : 1 - c.closeYesMid!,
+            )}, against the ${cents(c.entryPrice)} paid: ${c.clv >= 0 ? "+" : "-"}${Math.abs(c.clv * 100).toFixed(1)}¢ a contract before fees.`
+          : c.moveSoFar !== null
+            ? `the market is still open. At the latest logged price (${fmtET(c.latestReadAt)}) our side stands at ${cents(
+                c.side === "yes" ? c.latestYesMid : 1 - c.latestYesMid!,
+              )}, against the ${cents(c.entryPrice)} paid: ${c.moveSoFar >= 0 ? "+" : "-"}${Math.abs(c.moveSoFar * 100).toFixed(1)}¢ so far. Not final.`
+            : `none (${c.clvReason || "not known"}).`}{" "}
+        These later prices only measure the call; they never change it.
+      </p>
       <p className="small">
         Paper book:{" "}
         {position

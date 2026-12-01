@@ -20,6 +20,7 @@ import { NEWS_FEEDS, NEWS_RULES } from "@/desks/news/rules";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
 import { FILL_RULES } from "@/rules/fill";
 import { GAP_RULES } from "@/rules/gap";
+import { MEASURE_RULES } from "@/rules/measures";
 import { SCORING_RULES } from "@/rules/scoring";
 
 /** Bump when the shape of a logged call changes. */
@@ -31,6 +32,8 @@ export function rulesManifest() {
     fees: { kalshi: KALSHI_FEE_RULES, polyus: POLYUS_FEE_RULES },
     fill: FILL_RULES,
     scoring: SCORING_RULES,
+    /** Hit rate, calibration, closing line, halves, luck test: how calls are judged, never how they are made. */
+    measures: MEASURE_RULES,
     desks: {
       gap: {
         arithmetic: GAP_RULES,

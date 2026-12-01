@@ -54,6 +54,7 @@ function call(over: Partial<CallRow> = {}): CallRow {
     groupId: null,
     extra: {},
     closeTime: null,
+    eventId: null,
     ...over,
   };
 }

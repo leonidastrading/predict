@@ -21,6 +21,23 @@ Research, not advice.
   `https://gateway.polymarket.us`, account data at `https://api.polymarket.us`
   (docs.polymarket.us)
 
+## Accounts (checked against the official docs, 2026-12-01)
+
+The Accounts page reads the owner's own balance, open positions and latest
+fills from each venue when the page opens (`src/venues/accounts.ts`). It is
+kept apart from the paper results: nothing read there is stored or used by the
+ledger. Every request is a GET through `src/lib/http.ts`, signed with keys from
+Vercel environment variables:
+
+- Kalshi: `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` (RSA keys sign with
+  RSA-PSS and SHA-256, Ed25519 keys sign directly; the parsed key decides).
+  Reads `/portfolio/balance`, `/portfolio/positions` and `/portfolio/fills`.
+- Polymarket US: `POLYMARKET_KEY_ID` and `POLYMARKET_SECRET_KEY` (Ed25519, from
+  polymarket.us/developer). Reads `/v1/account/balances`,
+  `/v1/portfolio/positions` and `/v1/portfolio/activities`. Its docs do not say
+  whether a query string is signed, so no query string is sent: the page shows
+  the first page of positions and the latest 100 activities.
+
 ## Public forecasts (checked against the live sources, 2026-12-01)
 
 No key is needed for any of these. Each one is logged the moment it is first
@@ -128,6 +145,26 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.
 - `src/lib/ledger.ts` is the one ledger. Pages and CSV exports all read it.
+- How calls are judged (`src/rules/scoring.ts`, `src/rules/measures.ts`): Brier
+  score and log loss against the market's midpoint at the call; hit rate;
+  calibration in ten equal bins (ours and the market's, on the same calls);
+  closing line value (our side's midpoint in the last two-sided price logged
+  before the market closed, less what was paid; while a market is open the
+  same yardstick is shown as "move so far", not final); each desk's earlier and
+  later half; and a luck test: 2,000 tries of random sides on the same calls at
+  the logged prices and depth, where calls on one release, one station and
+  day, or one event share a coin. Later prices only measure a call; they never
+  change it.
+- The paper book's settings (Settings page): dollars a position, new positions
+  a day, desks, categories, Michigan study markets, starting paper cash (a
+  position the book cannot pay for is skipped; money comes back only when a
+  position settles), the smallest edge to take, and the most positions open at
+  once. Changing them re-runs the book from the same calls.
+- CSV exports: `calls` (each call as logged, with notes), `ledger` (each call's
+  result, score, hit, closing line and luck group), `book` (positions and the
+  ideas not taken, with why), `scoreboard` (every desk measure),
+  `calibration` (the chart numbers), plus `markets`, `snapshots`,
+  `resolutions`, `pairs`, `forecasts` and `news`.
 - Kalshi's base fee rate (0.07) is not confirmed against Kalshi's fee
   schedule; see `src/rules/fees.ts`. A freeze is blocked until it is.
 

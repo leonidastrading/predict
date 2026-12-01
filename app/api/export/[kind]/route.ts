@@ -24,7 +24,18 @@ const LEDGER_COLS = [
   "call_id", "made_at", "made_at_et", "desk", "venue", "market_id", "title", "side", "our_prob_yes", "market_prob_yes",
   "repeat_of", "repeats", "outcome", "settlement_value_yes", "resolved_at", "result_first_seen_at", "scored",
   "not_scored_because", "brier_ours", "brier_market", "log_loss_ours", "log_loss_market", "beat_market",
-  "reference_fill_pnl", "edge_after_fees", "trial", "rules_version",
+  "reference_fill_pnl", "edge_after_fees", "trial", "rules_version", "hit", "entry_price", "closing_yes_mid",
+  "closing_read_at", "closing_line_value", "no_closing_line_because", "latest_yes_mid", "latest_read_at",
+  "move_since_call", "luck_group",
+];
+const SCOREBOARD_COLS = [
+  "desk", "baseline", "calls", "repeats", "scored", "waiting", "not_scored", "brier_ours", "brier_market",
+  "log_loss_ours", "log_loss_market", "beat_market", "hits", "hit_rate", "closing_line_calls", "closing_line_value_mean",
+  "closed_above_paid", "move_so_far_calls", "move_so_far_mean", "luck_calls", "luck_groups", "luck_our_return",
+  "luck_random_did_as_well", "luck_tries", "luck_verdict", "earlier_calls", "earlier_from", "earlier_to",
+  "earlier_brier_ours", "earlier_brier_market", "earlier_hit_rate", "earlier_ref_pnl", "later_calls", "later_from",
+  "later_to", "later_brier_ours", "later_brier_market", "later_hit_rate", "later_ref_pnl", "ref_resolved", "ref_staked",
+  "ref_pnl", "book_positions_open", "book_positions_closed", "book_staked", "book_fees", "book_pnl", "as_of",
 ];
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
@@ -90,7 +101,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     );
   }
 
-  if (kind === "calls" || kind === "ledger" || kind === "book") {
+  if (kind === "calls" || kind === "ledger" || kind === "book" || kind === "scoreboard" || kind === "calibration") {
     const l = await buildLedger();
 
     if (kind === "calls") {
@@ -127,12 +138,61 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
         scored: c.score.scored, not_scored_because: c.score.reason, brier_ours: c.score.brierOurs,
         brier_market: c.score.brierMarket, log_loss_ours: c.score.logLossOurs, log_loss_market: c.score.logLossMarket,
         beat_market: c.score.beatMarket ?? "", reference_fill_pnl: c.referencePnl ?? "", edge_after_fees: c.edgeAfterFees,
-        trial: c.trial, rules_version: c.rulesVersion,
+        trial: c.trial, rules_version: c.rulesVersion, hit: c.hit ?? "", entry_price: c.entryPrice ?? "",
+        closing_yes_mid: c.closeYesMid ?? "", closing_read_at: c.closeReadAt ?? "", closing_line_value: c.clv ?? "",
+        no_closing_line_because: c.clvReason, latest_yes_mid: c.latestYesMid ?? "", latest_read_at: c.latestReadAt ?? "",
+        move_since_call: c.moveSoFar ?? "", luck_group: c.luckGroup,
       }));
       return csvResponse(`ledger-${day}.csv`, toCsv(LEDGER_COLS, rows));
     }
 
+    if (kind === "scoreboard") {
+      // One row per desk: every measure on the Scoreboard, from the same ledger.
+      const rows = l.desks.map((d) => ({
+        desk: d.desk, baseline: d.baseline, calls: d.calls, repeats: d.repeats, scored: d.scored, waiting: d.waiting,
+        not_scored: Object.entries(d.unscored).map(([r, n]) => `${n} ${r}`).join("; "), brier_ours: d.brierOurs ?? "",
+        brier_market: d.brierMarket ?? "", log_loss_ours: d.logLossOurs ?? "", log_loss_market: d.logLossMarket ?? "",
+        beat_market: d.beatMarket ?? "", hits: d.hits, hit_rate: d.hitRate ?? "", closing_line_calls: d.clvCalls,
+        closing_line_value_mean: d.clvMean ?? "", closed_above_paid: d.clvBeat ?? "", move_so_far_calls: d.moveCalls,
+        move_so_far_mean: d.moveMean ?? "", luck_calls: d.luck?.calls ?? "", luck_groups: d.luck?.groups ?? "",
+        luck_our_return: d.luck?.ourReturn ?? "", luck_random_did_as_well: d.luck?.share ?? "", luck_tries: d.luck?.tries ?? "",
+        luck_verdict: d.luck?.verdict ?? d.luckNote, earlier_calls: d.halves?.earlier.calls ?? "",
+        earlier_from: d.halves?.earlier.from ?? "", earlier_to: d.halves?.earlier.to ?? "",
+        earlier_brier_ours: d.halves?.earlier.brierOurs ?? "", earlier_brier_market: d.halves?.earlier.brierMarket ?? "",
+        earlier_hit_rate: d.halves?.earlier.hitRate ?? "", earlier_ref_pnl: d.halves?.earlier.refPnl ?? "",
+        later_calls: d.halves?.later.calls ?? "", later_from: d.halves?.later.from ?? "", later_to: d.halves?.later.to ?? "",
+        later_brier_ours: d.halves?.later.brierOurs ?? "", later_brier_market: d.halves?.later.brierMarket ?? "",
+        later_hit_rate: d.halves?.later.hitRate ?? "", later_ref_pnl: d.halves?.later.refPnl ?? "",
+        ref_resolved: d.refResolved, ref_staked: d.refStaked, ref_pnl: d.refPnl, book_positions_open: d.positionsOpen,
+        book_positions_closed: d.positionsClosed, book_staked: d.staked, book_fees: d.fees, book_pnl: d.pnl, as_of: l.asOf,
+      }));
+      return csvResponse(`scoreboard-${day}.csv`, toCsv(SCOREBOARD_COLS, rows));
+    }
+
+    if (kind === "calibration") {
+      // The calibration charts' numbers: one row per desk, series and bin.
+      const rows = l.desks.flatMap((d) =>
+        (["ours", "market"] as const).flatMap((series) =>
+          d.calibration[series].map((b) => ({
+            desk: d.desk, series, bin_from: b.lo, bin_to: b.hi, calls: b.n, mean_forecast_yes: b.meanForecast,
+            yes_happened: b.observed,
+          })),
+        ),
+      );
+      return csvResponse(
+        `calibration-${day}.csv`,
+        toCsv(["desk", "series", "bin_from", "bin_to", "calls", "mean_forecast_yes", "yes_happened"], rows),
+      );
+    }
+
     // The paper book under the current settings: one row per leg of each position, then ideas not taken.
+    const bookCols = {
+      book_position_dollars: l.book.positionDollars,
+      book_max_new_per_day: l.book.maxNewPerDay,
+      book_starting_cash: l.book.startingCash,
+      book_min_edge: l.book.minEdge,
+      book_max_open: l.book.maxOpen,
+    };
     const rows: Record<string, unknown>[] = [];
     for (const p of l.positions) {
       for (const leg of p.legs) {
@@ -141,22 +201,20 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
           call_id: leg.callId, venue: leg.venue, market_id: leg.marketId, title: leg.title, side: leg.side,
           contracts: leg.contracts, avg_price: leg.avgPrice, cost: leg.cost, fee: leg.fee, outcome: leg.outcome ?? "",
           leg_payout: leg.payout ?? "", position_cost: p.cost, position_fees: p.fees, position_payout: p.payout ?? "",
-          position_pnl: p.pnl ?? "", closed_at: p.closedAt ?? "", not_taken_because: "",
-          book_position_dollars: l.book.positionDollars, book_max_new_per_day: l.book.maxNewPerDay,
+          position_pnl: p.pnl ?? "", closed_at: p.closedAt ?? "", not_taken_because: "", ...bookCols,
         });
       }
     }
     for (const s of l.skipped) {
       rows.push({
         position: s.key, desk: s.desk, opened_at: s.at, opened_at_et: fmtET(s.at), status: "not taken",
-        call_id: s.callIds.join(" "), not_taken_because: s.reason,
-        book_position_dollars: l.book.positionDollars, book_max_new_per_day: l.book.maxNewPerDay,
+        call_id: s.callIds.join(" "), not_taken_because: s.reason, ...bookCols,
       });
     }
     const cols = [
       "position", "desk", "opened_at", "opened_at_et", "status", "call_id", "venue", "market_id", "title", "side",
       "contracts", "avg_price", "cost", "fee", "outcome", "leg_payout", "position_cost", "position_fees",
-      "position_payout", "position_pnl", "closed_at", "not_taken_because", "book_position_dollars", "book_max_new_per_day",
+      "position_payout", "position_pnl", "closed_at", "not_taken_because", ...Object.keys(bookCols),
     ];
     return csvResponse(`book-${day}.csv`, toCsv(cols, rows));
   }
