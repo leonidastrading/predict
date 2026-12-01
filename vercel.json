@@ -56,6 +56,10 @@
     {
       "path": "/api/cron/official",
       "schedule": "29 * * * *"
+    },
+    {
+      "path": "/api/cron/options",
+      "schedule": "14 * * * *"
     }
   ]
 }
