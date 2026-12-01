@@ -78,8 +78,8 @@ export default async function Home() {
       <h2>Today&apos;s calls</h2>
       {todays.length === 0 ? (
         <div className="note muted">
-          No calls today. The cross-venue gap desk writes a call when a confirmed pair shows a gap after both venues&apos;
-          fees (see <Link href="/gaps">Gaps</Link>). The data and forecasts desk writes one when a public forecast puts a
+          No calls today. The cross-venue spread desk writes a call when a confirmed pair shows a spread after both venues&apos;
+          fees (see <Link href="/spreads">Spreads</Link>). The data and forecasts desk writes one when a public forecast puts a
           market&apos;s chance well away from its price. The baselines draw their daily sample after 10 AM ET.
         </div>
       ) : (

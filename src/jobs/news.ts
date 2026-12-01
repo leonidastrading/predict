@@ -9,6 +9,8 @@ import { newsQueueCounts, readFeeds, runNewsFinal, runNewsTriage } from "@/desks
 import { NEWS_RULES } from "@/desks/news/rules";
 import { STOCKTWITS_SYMBOLS, fetchSentiment, stocktwitsPage } from "@/sources/stocktwits";
 import { BSKY_TERMS, fetchBskyMentions } from "@/sources/apis";
+import { spreadStudy, summarize } from "@/desks/news/spreads";
+import { logLine } from "@/lib/log";
 
 // The news job: read the public feeds and log new headlines; have the AI read
 // the fresh ones that could bear on a watched market; make the calls the
@@ -35,6 +37,7 @@ interface State {
   feedsAt?: number;
   sentimentAt?: number;
   feeChangesAt?: number;
+  spreadStudyAt?: number;
 }
 
 async function logSentiment(opts: { deadline: number }): Promise<{ read: number; errors: string[] }> {
@@ -105,6 +108,18 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
     await ctx.saveState(state as Record<string, unknown>);
     const detail = { symbols: STOCKTWITS_SYMBOLS.length + BSKY_TERMS.length, read: s.read, makesCalls: SENTIMENT_RULES.makesCalls, errors: s.errors.length, sampleErrors: s.errors.slice(0, 3) };
     health.push(s.read === 0 ? { source: "sentiment.log", ok: false, error: s.errors.slice(0, 3).join(" | ") || "no reading", detail } : { source: "sentiment.log", ok: true, detail });
+  }
+
+  // 2b. Once an hour: do prices widen around news? (a study from logged prices; no calls)
+  if (!state.spreadStudyAt || now - state.spreadStudyAt >= 60 * 60_000 - 20_000) {
+    state.spreadStudyAt = now;
+    await ctx.saveState(state as Record<string, unknown>);
+    try {
+      const ev = await spreadStudy();
+      logLine({ newsSpreads: summarize(ev) });
+    } catch (e) {
+      notes.push(`spread study failed: ${errorText(e)}`);
+    }
   }
 
   // 3. The AI readings, cheapest first, then any calls.

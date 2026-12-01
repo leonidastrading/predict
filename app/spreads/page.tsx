@@ -7,6 +7,7 @@ import { PAIR_RULES, activePairs, listPairs, queueCounts, type PairRow } from "@
 import { pairDisplays } from "@/desks/gap/scan";
 import { GAP_RULES } from "@/rules/gap";
 import { KALSHI_FEE_RULES } from "@/rules/fees";
+import { SPREAD_STUDY, spreadStudy, summarize } from "@/desks/news/spreads";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,7 @@ function MarketLinks({ p }: { p: PairRow }) {
   );
 }
 
-export default async function GapsPage() {
+export default async function SpreadsPage() {
   const [active, nearFinal, queue, settings, spent] = await Promise.all([
     activePairs(),
     listPairs("near_miss", 150),
@@ -55,14 +56,17 @@ export default async function GapsPage() {
     spentOn(),
   ]);
   const shown = await pairDisplays(active);
+  const study = await spreadStudy();
+  const sum = summarize(study);
+  const c = (v: number | null) => (v === null ? "none" : `${v >= 0 ? "+" : "-"}${Math.abs(v * 100).toFixed(1)}¢`);
   const hasKey = aiKeyPresent();
 
   return (
     <>
-      <h1>Cross-venue gaps</h1>
+      <h1>Cross-venue spreads</h1>
       <p className="lead">
         The same question priced differently on Kalshi and Polymarket US. A pair counts only when an AI check, shown
-        beside it, finds the same outcome, the same resolution source and rules, and the same deadline. A gap counts only
+        beside it, finds the same outcome, the same resolution source and rules, and the same deadline. A spread counts only
         after both venues&apos; asks and fees.
       </p>
 
@@ -75,7 +79,7 @@ export default async function GapsPage() {
       {!KALSHI_FEE_RULES.rateConfirmed && (
         <div className="note small" style={{ marginTop: 8 }}>
           Kalshi&apos;s fee rate ({KALSHI_FEE_RULES.takerRate}) is <strong>not confirmed</strong>: it comes from a worked
-          example in Kalshi&apos;s API documentation, because Kalshi&apos;s fee schedule page blocks automated reads. Gaps
+          example in Kalshi&apos;s API documentation, because Kalshi&apos;s fee schedule page blocks automated reads. Spreads
           and paper results use it for now. The rules cannot be frozen until it is checked.
         </div>
       )}
@@ -145,7 +149,7 @@ export default async function GapsPage() {
                   <span className="muted">Waiting for the first order-book snapshots of both markets.</span>
                 ) : best ? (
                   <>
-                    <span className="chip ok">gap after fees</span> Buying {best.sideA.toUpperCase()} on Kalshi and{" "}
+                    <span className="chip ok">spread after fees</span> Buying {best.sideA.toUpperCase()} on Kalshi and{" "}
                     {best.sideB.toUpperCase()} on Polymarket US locks in about{" "}
                     {(best.gap.edgePerContract * 100).toFixed(1)} cents a contract on {best.gap.contracts} contracts at
                     the ${GAP_RULES.referenceStake} reference stake.
@@ -204,6 +208,77 @@ export default async function GapsPage() {
         Showing the latest 150 near-misses. Markets closing within {PAIR_RULES.minHoursToClose} hours are not matched,
         so daily markets (crypto prices, weather) are left out for now.
       </p>
+
+      <h2>Around the news: do spreads widen?</h2>
+      <p className="small muted">
+        A study from the logged prices, not a desk. For every headline the news desk judged to bear directly on a market:
+        the market&apos;s bid-ask spread just before the headline was first seen, and {SPREAD_STUDY.afterMinutes.join(", ")}{" "}
+        minutes after; and, when the market has a twin on the other venue, the cross-venue spread at the same moments.
+        Prices change in steps, so the price at a moment is the last one logged before it.{" "}
+        {sum.events === 1 ? "1 headline" : `${sum.events} headlines`} so far ({sum.pairedEvents} on a market with a twin).
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>After the news</th>
+              <th className="num">Bid-ask: measured</th>
+              <th className="num">Wider</th>
+              <th className="num">Narrower</th>
+              <th className="num">Median change</th>
+              <th className="num">Cross-venue: measured</th>
+              <th className="num">Wider</th>
+              <th className="num">Median change</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SPREAD_STUDY.afterMinutes.map((m, i) => (
+              <tr key={m}>
+                <td>{m} minutes</td>
+                <td className="num">{sum.measured[i]}</td>
+                <td className="num">{sum.widened[i]}</td>
+                <td className="num">{sum.narrowed[i]}</td>
+                <td className="num">{c(sum.medianChange[i] ?? null)}</td>
+                <td className="num">{sum.pairedMeasured[i]}</td>
+                <td className="num">{sum.pairedWidened[i]}</td>
+                <td className="num">{c(sum.pairedMedianChange[i] ?? null)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {study.length > 0 && (
+        <details>
+          <summary className="small">Each headline ({study.length})</summary>
+          <div className="table-wrap">
+            <table className="small">
+              <thead>
+                <tr>
+                  <th>First seen (ET)</th>
+                  <th>Headline and market</th>
+                  <th className="num">Bid-ask before, then {SPREAD_STUDY.afterMinutes.join(" / ")} min</th>
+                  <th className="num">Cross-venue before, then after</th>
+                </tr>
+              </thead>
+              <tbody>
+                {study.slice(0, 100).map((e) => (
+                  <tr key={`${e.newsId}-${e.venue}-${e.marketId}`}>
+                    <td>{fmtET(e.firstSeenAt)}</td>
+                    <td>
+                      {e.headline}
+                      <div className="muted">{e.title}</div>
+                    </td>
+                    <td className="num">{e.bidAsk.map((v) => (v === null ? "none" : `${(v * 100).toFixed(1)}¢`)).join(" → ")}</td>
+                    <td className="num">
+                      {e.crossVenue ? e.crossVenue.map((v) => (v === null ? "none" : `${(v * 100).toFixed(1)}¢`)).join(" → ") : "no twin"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </>
   );
 }

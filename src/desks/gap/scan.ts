@@ -114,7 +114,7 @@ export async function kalshiTermsFor(row: FeeRow | undefined, at: Date, opts: Ge
   const s = await fetchKalshiSeries(row.series_id, opts);
   await saveSeries("kalshi", row.series_id, s as unknown as Record<string, unknown>);
   row.series_raw = { fee_type: s.fee_type, fee_multiplier: s.fee_multiplier };
-  await logFallback("gap.scan", `Fee details for Kalshi series ${row.series_id} were missing from the catalogue; read them directly for the gap scan`);
+  await logFallback("gap.scan", `Fee details for Kalshi series ${row.series_id} were missing from the catalogue; read them directly for the spread scan`);
   return kalshiTermsLogged(row, at);
 }
 
@@ -159,7 +159,7 @@ export function assessPair(
   else if (!opts.forDisplay && skewMs > GAP_RULES.maxLegSkewSeconds * 1000) blocked = "the two order books were read too far apart";
   else if (consensus === null) blocked = "one of the two markets has no two-sided price";
   const best = blocked ? null : bestLockedGap(bookK, x.termsK, bookP, x.termsP, polarity, { maxDollars: stake });
-  if (!blocked && !best) blocked = "no gap left after both venues' asks and fees";
+  if (!blocked && !best) blocked = "no spread left after both venues' asks and fees";
   return { quoted, consensusYesKalshi: consensus, best, blocked };
 }
 
@@ -211,7 +211,7 @@ export async function writeGapCalls(x: PairQuote, a: GapAssessment, madeAt: Date
   const sources = [
     { title: "Kalshi order book", url: null, firstSeenAt: x.kalshi.readAt.toISOString() },
     { title: "Polymarket US order book", url: null, firstSeenAt: x.polyus.readAt.toISOString() },
-    { title: `Match check number ${x.pair.decisionId}`, url: `/gaps#pair-${x.pair.decisionId}`, firstSeenAt: x.pair.decidedAt.toISOString() },
+    { title: `Match check number ${x.pair.decisionId}`, url: `/spreads#pair-${x.pair.decisionId}`, firstSeenAt: x.pair.decidedAt.toISOString() },
   ];
   const extraBase = {
     pairDecisionId: x.pair.decisionId,

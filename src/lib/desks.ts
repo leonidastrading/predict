@@ -2,7 +2,7 @@
 // what is stored on each call and used in the exports.
 
 export const DESK_LABELS: Record<string, string> = {
-  gap: "Cross-venue gaps",
+  gap: "Cross-venue spreads",
   "data.inflation": "Data and forecasts: inflation",
   "data.jobs": "Data and forecasts: unemployment",
   "data.gdp": "Data and forecasts: GDP",

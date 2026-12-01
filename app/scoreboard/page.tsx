@@ -280,7 +280,7 @@ export default async function ScoreboardPage() {
       )}
       {l.desks.some((d) => d.desk === "gap") && (
         <p className="muted small">
-          A note on the gap desk: its probability is the average of the two venues&apos; prices, so on every pair it beats
+          A note on the cross-venue spread desk: its probability is the average of the two venues&apos; prices, so on every pair it beats
           one venue&apos;s price and loses to the other&apos;s. Its Brier and log-loss lines will sit close to the
           market&apos;s by construction. The real test for this desk is the paper profit or loss, and whether the two
           venues really did settle the same way.

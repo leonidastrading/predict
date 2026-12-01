@@ -78,7 +78,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             {rows.length === 0 && (
               <tr>
                 <td colSpan={8} className="muted">
-                  No calls yet. The cross-venue gap desk writes calls once pairs are confirmed and a gap survives both
+                  No calls yet. The cross-venue spread desk writes calls once pairs are confirmed and a spread survives both
                   venues&apos; fees.
                 </td>
               </tr>

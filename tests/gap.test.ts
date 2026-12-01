@@ -650,7 +650,7 @@ describe("from confirmed pair to paired calls", () => {
     const kalshi = snap("kalshi", pair.kalshiMarketId, t, [[0.38, 200]], [[0.4, 100]]);
     const base = { pair, kalshi, termsK: K_TERMS, termsP: P_TERMS };
     const tight = snap("polyus", pair.polyusMarketId, t, [[0.43, 100]], [[0.45, 100]]);
-    expect(assessPair({ ...base, polyus: tight }).blocked).toBe("no gap left after both venues' asks and fees");
+    expect(assessPair({ ...base, polyus: tight }).blocked).toBe("no spread left after both venues' asks and fees");
     const oneSided = snap("polyus", pair.polyusMarketId, t, [[0.5, 100]], []);
     expect(assessPair({ ...base, polyus: oneSided }).blocked).toBe("one of the two markets has no two-sided price");
     const good = snap("polyus", pair.polyusMarketId, new Date(t.getTime() - 60_000), [[0.5, 100]], [[0.52, 100]]);

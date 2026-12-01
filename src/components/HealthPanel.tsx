@@ -41,7 +41,7 @@ const DETAIL_LABELS: Record<string, string> = {
   waiting: "waiting",
   confirmedPairs: "confirmed pairs",
   scanned: "scanned",
-  withGapAfterFees: "with a gap after fees",
+  withGapAfterFees: "with a spread after fees",
   callsWritten: "calls written",
   repeats: "repeats",
 };

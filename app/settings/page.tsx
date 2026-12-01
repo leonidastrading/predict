@@ -296,7 +296,7 @@ export default async function SettingsPage() {
           </li>
           <li>Paper fills: at the asks shown in the logged order book, whole contracts, never more than the depth shown.</li>
           <li>
-            Gap desk: a call needs at least {(GAP_RULES.minEdgePerContract * 100).toFixed(0)} cent a contract locked in
+            Cross-venue spread desk: a call needs at least {(GAP_RULES.minEdgePerContract * 100).toFixed(0)} cent a contract locked in
             after both venues&apos; fees; the fill logged on a call uses a ${GAP_RULES.referenceStake} reference stake.
           </li>
           <li>

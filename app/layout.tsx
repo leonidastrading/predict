@@ -15,7 +15,7 @@ const NAV = [
   ["/markets", "Markets"],
   ["/calls", "Calls"],
   ["/scoreboard", "Scoreboard"],
-  ["/gaps", "Gaps"],
+  ["/spreads", "Spreads"],
   ["/accounts", "Accounts"],
   ["/settings", "Settings"],
 ] as const;
