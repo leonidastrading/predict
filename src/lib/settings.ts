@@ -1,0 +1,93 @@
+import { q, tx } from "@/lib/db";
+
+// Settings are not rules. Changing one is logged (settings_log) and never
+// starts a freeze. Rules that shape a call live in code and get fingerprinted.
+
+export interface MiPolicy {
+  /** Normalised categories blocked for Michigan residents. */
+  blockedCategories: string[];
+  /** When the owner last confirmed this list (YYYY-MM-DD, ET). */
+  reviewedOn: string;
+  note: string;
+}
+
+export interface WatchSettings {
+  /** Most markets to snapshot from the order book every few minutes. */
+  maxWatched: number;
+  /** Only auto-watch markets that trade at least this many contracts a day. */
+  minVolume24h: number;
+  /** Only auto-watch markets closing within this many days. */
+  maxDaysToClose: number;
+  /** Skip markets closing sooner than this (no time to act; they churn the list). */
+  minHoursToClose: number;
+  /** Sports are a paper study only; off the main board unless switched on. */
+  includeSports: boolean;
+}
+
+export interface CatalogueSettings {
+  /**
+   * Store sports markets (Michigan blocks them; paper study only). Off by default:
+   * they are over half of both catalogues and would fill a small database fast.
+   */
+  includeSports: boolean;
+}
+
+export interface AiSettings {
+  dailyCapUsd: number;
+  triageModel: string;
+  finalModel: string;
+}
+
+export interface SettingsShape {
+  mi_policy: MiPolicy;
+  watch: WatchSettings;
+  catalogue: CatalogueSettings;
+  ai: AiSettings;
+}
+
+export const DEFAULT_SETTINGS: SettingsShape = {
+  mi_policy: {
+    blockedCategories: ["sports"],
+    reviewedOn: "2026-11-30",
+    note:
+      "Michigan currently blocks sports event contracts on Kalshi, Polymarket US, Robinhood and Coinbase. " +
+      "Non-sports markets are available. Re-check this list from time to time.",
+  },
+  watch: { maxWatched: 300, minVolume24h: 50, maxDaysToClose: 120, minHoursToClose: 6, includeSports: false },
+  catalogue: { includeSports: false },
+  ai: { dailyCapUsd: 5, triageModel: "claude-haiku-5-5", finalModel: "claude-opus-5-5" },
+};
+
+export async function getSettings(): Promise<SettingsShape> {
+  const rows = await q<{ key: string; value: unknown }>("SELECT key, value FROM settings");
+  const out = structuredClone(DEFAULT_SETTINGS) as unknown as Record<string, unknown>;
+  for (const r of rows) {
+    const base = out[r.key];
+    if (base && typeof base === "object" && r.value && typeof r.value === "object") {
+      out[r.key] = { ...(base as object), ...(r.value as object) };
+    } else if (r.key in out) {
+      out[r.key] = r.value;
+    }
+  }
+  return out as unknown as SettingsShape;
+}
+
+export async function setSetting<K extends keyof SettingsShape>(
+  key: K,
+  value: SettingsShape[K],
+  note?: string,
+): Promise<void> {
+  if (!(key in DEFAULT_SETTINGS)) throw new Error(`unknown setting ${String(key)}`);
+  await tx(async (c) => {
+    await c.query(
+      `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [key, JSON.stringify(value)],
+    );
+    await c.query("INSERT INTO settings_log (key, value, note) VALUES ($1, $2, $3)", [
+      key,
+      JSON.stringify(value),
+      note ?? null,
+    ]);
+  });
+}

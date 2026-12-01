@@ -1,0 +1,125 @@
+import { q } from "@/lib/db";
+
+// Every reader and job reports here. A failure is never silent: it sets the
+// source to "failing" with the error, and writes an append-only event.
+// Every fallback path calls logFallback with the reason it was taken.
+
+export type HealthStatus = "ok" | "failing" | "unknown";
+
+export interface HealthRow {
+  source: string;
+  status: HealthStatus;
+  last_run_at: Date | null;
+  last_ok_at: Date | null;
+  last_error: string | null;
+  last_error_at: Date | null;
+  detail: Record<string, unknown> | null;
+}
+
+/** Plain-language names for the Source Health panel. */
+export const SOURCE_LABELS: Record<string, string> = {
+  "kalshi.catalogue": "Kalshi market list",
+  "kalshi.series": "Kalshi series details (categories, fees)",
+  "kalshi.snapshots": "Kalshi prices (hourly, all markets)",
+  "kalshi.books": "Kalshi order books (watched markets)",
+  "kalshi.resolutions": "Kalshi results",
+  "polyus.catalogue": "Polymarket US market list",
+  "polyus.snapshots": "Polymarket US prices (hourly, all markets)",
+  "polyus.books": "Polymarket US order books (watched markets)",
+  "polyus.resolutions": "Polymarket US results",
+  "job.watchlist": "Watch list picker",
+};
+
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message.slice(0, 1000);
+  return String(e).slice(0, 1000);
+}
+
+export async function reportOk(source: string, detail?: Record<string, unknown>): Promise<void> {
+  await q(
+    `INSERT INTO source_health (source, status, last_run_at, last_ok_at, detail)
+     VALUES ($1, 'ok', now(), now(), $2)
+     ON CONFLICT (source) DO UPDATE SET status = 'ok', last_run_at = now(), last_ok_at = now(), detail = EXCLUDED.detail`,
+    [source, detail ? JSON.stringify(detail) : null],
+  );
+}
+
+export async function reportFailure(source: string, err: unknown, detail?: Record<string, unknown>): Promise<void> {
+  const msg = errorText(err);
+  await q(
+    `INSERT INTO source_health (source, status, last_run_at, last_error, last_error_at, detail)
+     VALUES ($1, 'failing', now(), $2, now(), $3)
+     ON CONFLICT (source) DO UPDATE SET status = 'failing', last_run_at = now(),
+       last_error = EXCLUDED.last_error, last_error_at = now(), detail = EXCLUDED.detail`,
+    [source, msg, detail ? JSON.stringify(detail) : null],
+  );
+  await q("INSERT INTO source_events (source, kind, message, detail) VALUES ($1, 'error', $2, $3)", [
+    source,
+    msg,
+    detail ? JSON.stringify(detail) : null,
+  ]);
+}
+
+/** Record that a fallback path was taken, and why. Required on every fallback. */
+export async function logFallback(source: string, reason: string, detail?: Record<string, unknown>): Promise<void> {
+  await q("INSERT INTO source_events (source, kind, message, detail) VALUES ($1, 'fallback', $2, $3)", [
+    source,
+    reason,
+    detail ? JSON.stringify(detail) : null,
+  ]);
+}
+
+export async function logInfo(source: string, message: string, detail?: Record<string, unknown>): Promise<void> {
+  await q("INSERT INTO source_events (source, kind, message, detail) VALUES ($1, 'info', $2, $3)", [
+    source,
+    message,
+    detail ? JSON.stringify(detail) : null,
+  ]);
+}
+
+/** Sources expected to report, with the longest acceptable silence (minutes). */
+export const EXPECTED_SOURCES: Record<string, number> = {
+  "kalshi.catalogue": 180,
+  "kalshi.snapshots": 130,
+  "kalshi.books": 30,
+  "kalshi.resolutions": 180,
+  "polyus.catalogue": 180,
+  "polyus.snapshots": 130,
+  "polyus.books": 30,
+  "polyus.resolutions": 180,
+  "job.watchlist": 180,
+};
+
+export interface HealthView extends HealthRow {
+  label: string;
+  stale: boolean;
+  down: boolean;
+}
+
+export async function healthView(now: Date = new Date()): Promise<HealthView[]> {
+  const rows = await q<HealthRow>("SELECT * FROM source_health ORDER BY source");
+  const bySource = new Map(rows.map((r) => [r.source, r]));
+  const all = new Set([...Object.keys(EXPECTED_SOURCES), ...bySource.keys()]);
+  return [...all].sort().map((source) => {
+    const r: HealthRow = bySource.get(source) ?? {
+      source,
+      status: "unknown",
+      last_run_at: null,
+      last_ok_at: null,
+      last_error: null,
+      last_error_at: null,
+      detail: null,
+    };
+    const maxMin = EXPECTED_SOURCES[source];
+    const stale =
+      maxMin !== undefined &&
+      (!r.last_run_at || now.getTime() - new Date(r.last_run_at).getTime() > maxMin * 60_000);
+    return { ...r, label: SOURCE_LABELS[source] ?? source, stale, down: r.status === "failing" || stale };
+  });
+}
+
+export async function recentEvents(limit = 50): Promise<
+  { source: string; at: Date; kind: string; message: string }[]
+> {
+  return q("SELECT source, at, kind, message FROM source_events ORDER BY at DESC LIMIT $1", [limit]);
+}

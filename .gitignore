@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+coverage/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel
+next-env.d.ts
+*.tsbuildinfo
