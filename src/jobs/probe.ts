@@ -47,6 +47,41 @@ export const PROBE_TARGETS: ProbeTarget[] = [
   { name: "Bluesky public AppView", url: "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=bitcoin&limit=1", use: "sentiment", container: "refused by the site (HTTP 403)" },
   { name: "Bluesky AppView", url: "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=bitcoin&limit=1", use: "sentiment", container: "answers (HTTP 200, JSON)" },
   { name: "Kalshi fee schedule PDF", url: "https://kalshi.com/docs/kalshi-fee-schedule.pdf", use: "fee rate confirmation", container: "rate-limited (HTTP 429)" },
+  // Added 2026-12-01 (second batch). Container results from plain curl that day.
+  { name: "Open-Meteo ensemble", url: "https://ensemble-api.open-meteo.com/v1/ensemble?latitude=40.78&longitude=-73.97&daily=temperature_2m_max&models=gfs_seamless&temperature_unit=fahrenheit&timezone=America%2FNew_York&forecast_days=3", use: "weather ensemble members", container: "rate-limited (HTTP 429: daily limit for this shared address)" },
+  { name: "Deribit options", url: "https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option", use: "BTC/ETH options-implied ranges", container: "answers (HTTP 200, JSON)" },
+  { name: "Alpaca options", url: "https://data.alpaca.markets/v1beta1/options/snapshots/SPY?limit=1", use: "stock and index options-implied ranges", container: "needs a key (HTTP 401)" },
+  { name: "Metaculus API", url: "https://www.metaculus.com/api/posts/?limit=1", use: "community forecasts", container: "needs a key (HTTP 403: API only for authenticated users)" },
+  { name: "Manifold API", url: "https://api.manifold.markets/v0/markets?limit=1", use: "play-money forecasts", container: "answers (HTTP 200, JSON)" },
+  { name: "PredictIt market data", url: "https://www.predictit.org/api/marketdata/all/", use: "third real-money venue", container: "answers (HTTP 200, JSON)" },
+  { name: "BEA API", url: "https://apps.bea.gov/api/data?method=GetDataSetList&ResultFormat=JSON", use: "GDP, PCE", container: "needs a key (BEA error: invalid UserID)" },
+  { name: "Census API", url: "https://api.census.gov/data/timeseries/eits/marts?get=cell_value,time_slot_id&time=2026", use: "retail sales, housing", container: "needs a key (Missing Key page)" },
+  { name: "EIA API", url: "https://api.eia.gov/v2/petroleum/pri/gnd/data/?frequency=weekly&length=1", use: "gasoline and oil prices", container: "needs a key (HTTP 403: API_KEY_MISSING)" },
+  { name: "Freddie Mac PMMS", url: "https://www.freddiemac.com/pmms/docs/PMMS_history.csv", use: "weekly mortgage rates", container: "answers (HTTP 200, CSV)" },
+  { name: "NY Fed SOFR", url: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/1.json", use: "SOFR", container: "answers (HTTP 200, JSON)" },
+  { name: "NY Fed EFFR", url: "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json", use: "fed funds effective rate", container: "answers (HTTP 200, JSON)" },
+  { name: "Treasury yield curve XML", url: "https://home.treasury.gov/sites/default/files/interest-rates/yield.xml", use: "daily yield curve", container: "not asked yet (the older CSV address answers 404)" },
+  { name: "Philadelphia Fed SPF", url: "https://www.philadelphiafed.org/-/media/FRBP/Assets/Surveys-And-Data/survey-of-professional-forecasters/annual-historical-values-by-survey-date-selected-variables.xlsx", use: "professional forecasters' consensus", container: "page answers (HTTP 200); file linked from it" },
+  { name: "NOAA Climate Data Online", url: "https://www.ncei.noaa.gov/cdo-web/api/v2/datasets", use: "official station records", container: "needs a key (HTTP 400: token required)" },
+  { name: "National Hurricane Center", url: "https://www.nhc.noaa.gov/CurrentStorms.json", use: "hurricane markets", container: "answers (HTTP 200, JSON)" },
+  { name: "USGS earthquakes", url: "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson", use: "earthquake markets", container: "answers (HTTP 200, GeoJSON)" },
+  { name: "NASA GISTEMP", url: "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv", use: "monthly global temperature", container: "answers (HTTP 200, CSV)" },
+  { name: "NOAA global temperature", url: "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/global/time-series/globe/land_ocean/1/10/1850-2026/data.csv", use: "monthly global temperature", container: "answers (HTTP 200, CSV)" },
+  { name: "Congress.gov API", url: "https://api.congress.gov/v3/bill?limit=1", use: "bill status", container: "needs a key (HTTP 403: API_KEY_MISSING)" },
+  { name: "Federal Register API", url: "https://www.federalregister.gov/api/v1/documents.json?per_page=1", use: "executive orders and rules", container: "answers (HTTP 200, JSON)" },
+  { name: "CourtListener API", url: "https://www.courtlistener.com/api/rest/v4/search/?q=tariff", use: "court rulings", container: "needs a key (HTTP 401)" },
+  { name: "Wikipedia pageviews", url: "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/Bitcoin/daily/20261120/20261130", use: "attention", container: "rate-limited (HTTP 429: too many requests from this shared address)" },
+  { name: "Wikipedia API (polling tables)", url: "https://en.wikipedia.org/w/api.php?action=parse&page=Nationwide_opinion_polling_for_the_2028_United_States_presidential_election&prop=sections&format=json", use: "polls", container: "rate-limited (HTTP 429)" },
+  { name: "YouTube Data API", url: "https://www.googleapis.com/youtube/v3/videos?part=statistics&id=dQw4w9WgXcQ", use: "view counts", container: "needs a key (HTTP 403)" },
+  { name: "Apple app store charts", url: "https://rss.applemarketingtools.com/api/v2/us/apps/top-free/10/apps.json", use: "app rankings", container: "answers (HTTP 200, JSON)" },
+  { name: "Google Play charts", url: "https://play.google.com/store/apps/top", use: "app rankings (no official API; web page only)", container: "answers (HTTP 200, web page)" },
+  { name: "Google Trends RSS", url: "https://trends.google.com/trending/rss?geo=US", use: "trending searches (no official API)", container: "answers (HTTP 200, RSS)" },
+  { name: "The Odds API", url: "https://api.the-odds-api.com/v4/sports/", use: "sportsbook lines (paper study)", container: "needs a key (HTTP 401)" },
+  { name: "Box Office Mojo", url: "https://www.boxofficemojo.com/weekend/", use: "box office settlement source", container: "answers (HTTP 200, web page)" },
+  { name: "The Numbers", url: "https://www.the-numbers.com/weekend-box-office-chart", use: "box office", container: "answers (HTTP 200, web page)" },
+  { name: "Billboard charts", url: "https://www.billboard.com/charts/hot-100/", use: "music chart settlement source", container: "answers (HTTP 200, web page)" },
+  { name: "Rotten Tomatoes", url: "https://www.rottentomatoes.com/browse/movies_in_theaters/", use: "review scores settlement source", container: "answers (HTTP 200, web page)" },
+  { name: "Truth Social", url: "https://truthsocial.com/api/v1/accounts/107780257626128497/statuses?limit=1", use: "Trump posts markets", container: "refused by the site (HTTP 403)" },
 ];
 
 /** Read an answer the same way everywhere. Pure, so it is tested. */
@@ -57,9 +92,11 @@ export function classify(status: number | null, contentType: string, bodyStart: 
   if (status === 429) return "rate-limited";
   if ((status === 400 && /api_key/.test(b)) || (status === 401 && /authoriz|api key|credential|unauthori/.test(b))) return "needs a key";
   if (status === 401) return "refused by the site";
+  if (status === 403 && /api_key_missing|authenticated users|api token|token parameter|api key is missing/.test(b)) return "needs a key";
   if (status === 403 || status === 451) return "refused by the site";
   if (status >= 200 && status < 400) {
     if (/request_not_processed|daily threshold/.test(b)) return "rate-limited";
+    if (/invalid userid|<title>missing key<\/title>|token parameter is required/.test(b)) return "needs a key";
     if (/deactivated by the administrator/.test(b)) return "gone";
     if (/just a moment|access denied|attention required/.test(b) && contentType.includes("html")) return "refused by the site";
     return "answers";
@@ -119,7 +156,9 @@ export const PROBE_EVERY_HOURS = 24;
 
 export async function probeJob(ctx: JobContext): Promise<JobResult> {
   const last = typeof ctx.state.lastRunAt === "string" ? Date.parse(ctx.state.lastRunAt) : 0;
-  if (Date.now() - last < PROBE_EVERY_HOURS * 3600_000 && ctx.state.results) {
+  // A changed list of hosts is asked at once, not after a day.
+  const listKey = PROBE_TARGETS.map((t) => t.name).join("|");
+  if (Date.now() - last < PROBE_EVERY_HOURS * 3600_000 && ctx.state.results && ctx.state.listKey === listKey) {
     return { outcome: "skipped", processed: 0, note: "probed in the last 24 hours" };
   }
   // All at once, each with its own 15-second limit, so one slow host cannot hold up the rest.
@@ -128,7 +167,7 @@ export async function probeJob(ctx: JobContext): Promise<JobResult> {
     logLine({ probe: { name: r.name, fromVercel: r.verdict, status: r.status, contentType: r.contentType, side: r.side, container: r.container, detail: r.detail.slice(0, 120) } });
   }
   const done = results.length === PROBE_TARGETS.length;
-  await ctx.saveState({ lastRunAt: done ? new Date().toISOString() : ctx.state.lastRunAt ?? null, results });
+  await ctx.saveState({ lastRunAt: done ? new Date().toISOString() : ctx.state.lastRunAt ?? null, results, listKey });
   const count = (v: ProbeVerdict) => results.filter((r) => r.verdict === v).length;
   return {
     outcome: done ? "done" : "partial",

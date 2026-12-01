@@ -13,6 +13,9 @@ describe("reading a host's answer", () => {
     expect(classify(200, "application/json", '{"status":"REQUEST_NOT_PROCESSED","message":["daily threshold"]}')).toBe("rate-limited");
     expect(classify(200, "application/rss+xml", "The RSS channel you requested was deactivated by the administrator.")).toBe("gone");
     expect(classify(410, "text/html", "")).toBe("gone");
+    expect(classify(403, "text/plain", "Permission Error: The API is only available to authenticated users.")).toBe("needs a key");
+    expect(classify(403, "application/json", '{"error":{"code":"API_KEY_MISSING"}}')).toBe("needs a key");
+    expect(classify(200, "text/html", "<title>Missing Key</title>")).toBe("needs a key");
     expect(classify(null, "", "aborted")).toBe("no answer");
   });
 
