@@ -1,10 +1,12 @@
 import { q, tx } from "@/lib/db";
 import { aiStructured, type AiFailure } from "@/lib/ai";
 import { logFallback, logInfo } from "@/lib/health";
+import { clipText, logLine } from "@/lib/log";
+import { num } from "@/lib/num";
 import { getSettings } from "@/lib/settings";
 import { rulesVersion } from "@/rules/version";
 import { CANDIDATE_RULES, findCandidates, type MatchDoc } from "@/desks/gap/candidates";
-import { PAIR_RULES } from "@/desks/gap/rules";
+import { PAIR_RULES, quotedRoom } from "@/desks/gap/rules";
 import {
   AI_CALL_RULES,
   FINAL_PROMPT_VERSION,
@@ -347,6 +349,18 @@ export async function runTriage(hasTime: () => boolean, maxMarkets = 200): Promi
           return;
         }
         const byNumber = new Map(res.value.candidates.map((c) => [c.number, c]));
+        logLine({
+          pairFirstPass: {
+            polyus: g.polyus_market_id,
+            polyusTitle: clipText(pText.title, 140),
+            candidates: fresh.map((r, n) => ({
+              kalshi: r.kalshi_market_id,
+              kalshiTitle: clipText(`${kTexts.get(r.kalshi_market_id)!.title} ${kTexts.get(r.kalshi_market_id)!.subtitle ?? ""}`, 140),
+              verdict: byNumber.get(n + 1)?.verdict ?? "no answer",
+              reason: clipText(byNumber.get(n + 1)?.reason, 200),
+            })),
+          },
+        });
         for (let n = 0; n < fresh.length; n++) {
           const row = fresh[n]!;
           const ans = byNumber.get(n + 1);
@@ -377,12 +391,7 @@ export async function runTriage(hasTime: () => boolean, maxMarkets = 200): Promi
 export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<StageOutcome> {
   const out = blankOutcome();
   const settings = await getSettings();
-  const rows = await q<QueueRow>(
-    `SELECT kalshi_market_id, polyus_market_id, kalshi_text_hash, polyus_text_hash, score::text, shared_terms, triage_note
-     FROM pair_queue WHERE stage = 'final' AND ${retryable}
-     ORDER BY attempts ASC, score DESC LIMIT $1`,
-    [maxPairs],
-  );
+  const rows = (await finalQueue()).slice(0, maxPairs);
   const CONCURRENCY = 3;
   for (let i = 0; i < rows.length && hasTime() && !out.stopped; i += CONCURRENCY) {
     const wave = rows.slice(i, i + CONCURRENCY);
@@ -420,7 +429,7 @@ export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<S
         const a = res.value;
         const gate = gateFinal(a);
         if (gate.gateNote) await logFallback("gap.matching", `${row.kalshi_market_id} / ${row.polyus_market_id}: ${gate.gateNote}`);
-        await decide({
+        const decisionId = await decide({
           row, kalshi, polyus, stage: "final", verdict: gate.verdict, polarity: gate.polarity,
           sameOutcome: a.same_outcome, sameOutcomeWhy: a.same_outcome_why, sameRules: a.same_source_and_rules,
           sameRulesWhy: a.same_source_and_rules_why, sameDeadline: a.same_deadline, sameDeadlineWhy: a.same_deadline_why,
@@ -430,10 +439,63 @@ export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<S
         out.decided += 1;
         if (gate.verdict === "match") out.matches += 1;
         if (gate.verdict === "near_miss") out.nearMisses += 1;
+        logLine({
+          pairCheck: {
+            decision: decisionId,
+            verdict: gate.verdict,
+            polarity: gate.polarity,
+            quotedRoom: row.room,
+            kalshi: row.kalshi_market_id,
+            kalshiTitle: clipText(`${kalshi.title} ${kalshi.subtitle ?? ""}`, 160),
+            polyus: row.polyus_market_id,
+            polyusTitle: clipText(polyus.title, 160),
+            sameOutcome: a.same_outcome,
+            sameRules: a.same_source_and_rules,
+            sameDeadline: a.same_deadline,
+            summary: clipText(a.summary, 400),
+            failedCheck: clipText(
+              !a.same_outcome ? a.same_outcome_why : !a.same_source_and_rules ? a.same_source_and_rules_why : !a.same_deadline ? a.same_deadline_why : "",
+              300,
+            ),
+            risk: clipText(a.residual_risk, 300),
+            model: res.model,
+          },
+        });
       }),
     );
   }
   return out;
+}
+
+type FinalRow = QueueRow & { attempts: number; room: number | null };
+
+/**
+ * Pairs waiting for the careful check, in the order they will be asked:
+ * see PAIR_RULES.carefulCheckOrder. The prices are each market's last logged
+ * quote; they only set the order.
+ */
+export async function finalQueue(): Promise<FinalRow[]> {
+  const last = (venue: "kalshi" | "polyus", col: string) =>
+    `LEFT JOIN LATERAL (SELECT s.yes_bid, s.yes_ask FROM price_snapshots s
+       WHERE s.venue = '${venue}' AND s.market_id = pq.${col} ORDER BY s.read_at DESC LIMIT 1) ${venue[0]} ON true`;
+  const rows = await q<QueueRow & { attempts: number; k_bid: string | null; k_ask: string | null; p_bid: string | null; p_ask: string | null }>(
+    `SELECT pq.kalshi_market_id, pq.polyus_market_id, pq.kalshi_text_hash, pq.polyus_text_hash, pq.score::text, pq.shared_terms,
+       pq.triage_note, pq.attempts, k.yes_bid AS k_bid, k.yes_ask AS k_ask, p.yes_bid AS p_bid, p.yes_ask AS p_ask
+     FROM pair_queue pq ${last("kalshi", "kalshi_market_id")} ${last("polyus", "polyus_market_id")}
+     WHERE pq.stage = 'final' AND ${retryable.replace(/last_attempt_at/g, "pq.last_attempt_at")}`,
+  );
+  return rows
+    .map((r) => ({
+      ...r,
+      room: quotedRoom({ bid: num(r.k_bid), ask: num(r.k_ask) }, { bid: num(r.p_bid), ask: num(r.p_ask) }),
+    }))
+    .sort(
+      (a, b) =>
+        a.attempts - b.attempts ||
+        (b.room ?? -Infinity) - (a.room ?? -Infinity) ||
+        Number(b.score) - Number(a.score) ||
+        a.kalshi_market_id.localeCompare(b.kalshi_market_id),
+    );
 }
 
 export async function queueCounts(): Promise<{ triage: number; final: number; failing: number }> {

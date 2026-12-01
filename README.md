@@ -30,13 +30,16 @@ Research, not advice.
 | `books` | 5 min | Order books (top 5 levels) for watched markets. |
 | `watchlist` | hourly | Picks the watched markets from Settings. Each venue's list is also re-picked as soon as its hourly pass finishes, and when the watch settings are saved. |
 | `resolutions` | 30 min | Results as published by each venue. |
-| `pairs` | 10 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. |
+| `pairs` | 10 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. The careful check is asked first about the pairs whose quoted prices leave the most room for a gap. |
 | `gap-scan` | 5 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
 
 Each job has a 40-second budget, saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
-each run writes a one-line summary to the Vercel logs (counts and errors only).
+each run writes a one-line summary to the Vercel logs (counts and errors).
+The matching job also writes one line per AI decision (market ids, titles,
+verdict and reason), so the decisions can be reviewed from the logs. Log lines
+never contain a key.
 
 To run a job by hand, use the Vercel CLI while signed in as the owner:
 

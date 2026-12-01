@@ -13,7 +13,9 @@ const { buildLedger } = await import("@/lib/ledger");
 const { findCandidates, tokenize, CANDIDATE_RULES } = await import("@/desks/gap/candidates");
 const { FINAL_PROMPT_VERSION, FinalSchema, TRIAGE_PROMPT_VERSION, TriageSchema, finalUserText, gateFinal, triageUserText } =
   await import("@/desks/gap/prompts");
-const { activePairs, listPairs, queueCounts, refreshCandidates, runFinal, runTriage } = await import("@/desks/gap/pairs");
+const { activePairs, finalQueue, listPairs, queueCounts, refreshCandidates, runFinal, runTriage } = await import("@/desks/gap/pairs");
+const { PAIR_RULES, quotedRoom } = await import("@/desks/gap/rules");
+const { saveSnapshots } = await import("@/lib/store");
 const { assessPair, eventOverrideAt, writeGapCalls } = await import("@/desks/gap/scan");
 const { pairsJob } = await import("@/jobs/gap");
 const { runJob } = await import("@/jobs/runner");
@@ -341,6 +343,47 @@ describe("from candidate to confirmed pair", () => {
     // Not retried straight away.
     fakeAi(() => ({ parsed: finalAnswer() }));
     expect((await runFinal(() => true)).asked).toBe(0);
+  });
+});
+
+describe("which pairs the careful check is asked about first", () => {
+  it("measures the room the quoted prices leave, without knowing which way round the markets line up", () => {
+    // Same way round and priced alike: no room. The opposite reading looks like free money and is ignored.
+    expect(quotedRoom({ bid: 0.3, ask: 0.32 }, { bid: 0.31, ask: 0.33 })).toBeCloseTo(-0.01, 4);
+    // Same way round, Polymarket US bid 8 cents above the Kalshi ask.
+    expect(quotedRoom({ bid: 0.3, ask: 0.32 }, { bid: 0.4, ask: 0.42 })).toBeCloseTo(0.08, 4);
+    // Opposite ways round and priced alike: no room either.
+    expect(quotedRoom({ bid: 0.3, ask: 0.32 }, { bid: 0.68, ask: 0.7 })).toBeCloseTo(-0.02, 4);
+    // Opposite ways round with room: both YES sides cost 90 cents together.
+    expect(quotedRoom({ bid: 0.3, ask: 0.32 }, { bid: 0.56, ask: 0.58 })).toBeCloseTo(0.1, 4);
+    expect(quotedRoom({ bid: null, ask: 0.32 }, { bid: 0.4, ask: 0.42 })).toBeNull();
+    expect(rulesManifest().desks.gap.queue.carefulCheckOrder).toBe(PAIR_RULES.carefulCheckOrder);
+  });
+
+  it("asks first about the pair with the most room, then the rest, and a failed one last", async () => {
+    await saveCatalogue([K_FED, P_FED, K_RT, P_RT, K_GTA, P_GTA], policy);
+    await refreshCandidates();
+    await getPool().query("UPDATE pair_queue SET stage = 'final'");
+    const listSnap = (venue: "kalshi" | "polyus", marketId: string, bid: number, ask: number): Snapshot => ({
+      venue, marketId, readAt: new Date(), source: "list", yesBid: bid, yesAsk: ask, noBid: 1 - ask, noAsk: 1 - bid, lastPrice: bid,
+      yesBidSize: null, yesAskSize: null, yesBids: null, yesAsks: null, volume: 10, volume24h: 10, openInterest: 1, status: "open",
+    });
+    await saveSnapshots([
+      // Fed pair: priced alike. Rotten Tomatoes pair: 10 cents of room. GTA pair: Kalshi has no quote yet.
+      listSnap("kalshi", K_FED.marketId, 0.3, 0.32), listSnap("polyus", P_FED.marketId, 0.31, 0.33),
+      listSnap("kalshi", K_RT.marketId, 0.3, 0.32), listSnap("polyus", P_RT.marketId, 0.42, 0.44),
+      listSnap("polyus", P_GTA.marketId, 0.5, 0.52),
+    ]);
+    const order = async () => (await finalQueue()).map((r) => r.kalshi_market_id);
+    expect(await order()).toEqual([K_RT.marketId, K_FED.marketId, K_GTA.marketId]);
+    expect((await finalQueue())[0]!.room).toBeCloseTo(0.1, 4);
+    // A pair whose check has failed before goes behind the ones not yet tried.
+    await getPool().query("UPDATE pair_queue SET attempts = 1 WHERE kalshi_market_id = $1", [K_RT.marketId]);
+    expect(await order()).toEqual([K_FED.marketId, K_GTA.marketId, K_RT.marketId]);
+    // The order changes nothing else: every waiting pair is still checked.
+    fakeAi(() => ({ parsed: finalAnswer({ verdict: "near_miss", same_outcome: false }) }));
+    expect((await runFinal(() => true)).decided).toBe(3);
+    expect((await queueCounts()).final).toBe(0);
   });
 });
 
