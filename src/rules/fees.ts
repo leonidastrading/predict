@@ -25,17 +25,22 @@ export interface FillPart {
 //     across an order's fills is rebated in whole precision steps.
 //   - An ordinary Kalshi account is a "Direct member": precision $0.0001.
 //
-// The base rate is NOT confirmed. Kalshi's fee schedule
-// (kalshi.com/docs/kalshi-fee-schedule.pdf) refuses automated reads. 0.07 is
-// the rate implied by the worked example in Kalshi's API docs (a model fee of
-// $0.00363825 on a 1-contract buy at $0.055 = 0.07 x 1 x 0.055 x 0.945).
-// The rules cannot be frozen while `rateConfirmed` is false.
+// The base rate is CONFIRMED against Kalshi's fee schedule ("Trading Fees",
+// last updated and effective July 7, 2026), which the owner read and pasted on
+// 2026-12-01 because the PDF refuses automated reads:
+//   taker: fees = round up(M x 0.07 x C x P x (1-P))
+//   maker: fees = round up(M x 0.0175 x C x P x (1-P)), M default 0 unless indicated
+//   "round up = rounds up such that the fee + positionCost is rounded to a centicent"
+// The schedule's table of fees for 100 contracts is reproduced by the model
+// (tests/fees-check.test.ts). Per-series multipliers come from Kalshi's API.
+// Paper fills always take liquidity, so only the taker rate is charged.
 export const KALSHI_FEE_RULES = {
   takerRate: 0.07,
-  rateConfirmed: false,
-  rateSource:
-    "Implied by the worked example on docs.kalshi.com/getting_started/fee_rounding; not yet checked against Kalshi's fee schedule PDF",
-  /** When the source above was last read. The PDF refused automated reads again on this day (HTTP 429, from Vercel and elsewhere). */
+  /** Charged only on resting orders that later fill; paper fills never rest, so it is recorded, not used. */
+  makerRate: 0.0175,
+  rateConfirmed: true,
+  rateSource: "Kalshi fee schedule PDF, \"Trading Fees\", last updated and effective July 7, 2026 (read by the owner and pasted on 2026-12-01)",
+  /** When the source above was last read. */
   checkedOn: "2026-12-01",
   /** Dollars. Direct members' balances move in steps of $0.0001. */
   balancePrecision: 0.0001,

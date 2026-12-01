@@ -108,9 +108,11 @@ describe("Kalshi fees (docs.kalshi.com/getting_started/fee_rounding)", () => {
     expect(kalshiFeeTerms({ feeType: "flat", multiplier: 1 }).why).toMatch(/not modelled/);
   });
 
-  it("blocks a freeze while the rate is unconfirmed", () => {
-    expect(KALSHI_FEE_RULES.rateConfirmed).toBe(false);
-    expect(freezeBlockers().join(" ")).toMatch(/Kalshi/);
+  it("has the rate confirmed from the fee schedule, so nothing blocks a freeze", () => {
+    // Confirmed by the owner on 2026-12-01 from Kalshi's fee schedule (effective July 7, 2026).
+    expect(KALSHI_FEE_RULES.rateConfirmed).toBe(true);
+    expect(KALSHI_FEE_RULES.rateSource).toMatch(/July 7, 2026/);
+    expect(freezeBlockers()).toEqual([]);
   });
 });
 
@@ -327,7 +329,7 @@ describe("rules version", () => {
     const base = contentHash(m);
     expect(contentHash({ ...m, scoring: { ...m.scoring, repeatWindowHours: 12 } })).not.toBe(base);
     expect(contentHash({ ...m, prompts: { ...m.prompts, "gap.final": "edited" } })).not.toBe(base);
-    expect(contentHash({ ...m, fees: { ...m.fees, kalshi: { ...m.fees.kalshi, rateConfirmed: true } } })).not.toBe(base);
+    expect(contentHash({ ...m, fees: { ...m.fees, kalshi: { ...m.fees.kalshi, rateConfirmed: false } } })).not.toBe(base);
   });
 });
 

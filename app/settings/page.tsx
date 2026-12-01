@@ -345,7 +345,7 @@ export default async function SettingsPage() {
             Kalshi fee: {KALSHI_FEE_RULES.takerRate} x series multiplier x contracts x price x (1 - price), rounded as
             Kalshi documents for an ordinary account.{" "}
             {KALSHI_FEE_RULES.rateConfirmed ? (
-              "Rate confirmed."
+              `Rate confirmed: ${KALSHI_FEE_RULES.rateSource}.`
             ) : (
               <strong>Rate not confirmed: {KALSHI_FEE_RULES.rateSource}.</strong>
             )}
