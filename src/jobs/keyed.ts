@@ -112,7 +112,7 @@ const runCensus: Run = async (key, opts) => {
       subject: `us.retail.total:pch:${c.month}`,
       value: c.pch,
       unit: "retail and food services sales, percent change over the month, seasonally adjusted (advance or revised, as published)",
-      detail: { level: c.level, levelUnit: "millions of dollars", category: "44X72", dataType: "SM" },
+      detail: { level: c.level, levelUnit: "millions of dollars", category: "44X72", published: c.published, fromLevels: c.fromLevels, figure: c.published !== null ? "Census's published percent change (MPCSM)" : "worked out from the sales levels (SM)" },
       url: MARTS_PAGE,
       sourceTime: null,
     });

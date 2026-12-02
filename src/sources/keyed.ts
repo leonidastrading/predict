@@ -169,16 +169,21 @@ export function parseMarts(j: unknown): MartsRow[] {
   return out;
 }
 
-/** Month-over-month percent change of seasonally adjusted total retail and food services sales. */
-export function retailChanges(rows: MartsRow[], category = "44X72"): { month: string; level: number; pch: number | null }[] {
-  const lv = rows
-    .filter((r) => r.category === category && r.dataType === "SM" && r.adjusted === "yes")
-    .sort((a, b) => a.time.localeCompare(b.time));
-  return lv.map((r, i) => ({
-    month: r.time,
-    level: r.value,
-    pch: i > 0 && lv[i - 1]!.value > 0 ? Math.round((r.value / lv[i - 1]!.value - 1) * 1e5) / 1e3 : null,
-  }));
+/**
+ * Month-over-month change of seasonally adjusted total retail and food
+ * services sales: Census's own published percent change (data type MPCSM),
+ * which is what markets settle on, and the change worked out from the levels
+ * (SM) beside it as a check.
+ */
+export function retailChanges(rows: MartsRow[], category = "44X72"): { month: string; level: number; pch: number | null; published: number | null; fromLevels: number | null }[] {
+  const pick = (dt: string) => rows.filter((r) => r.category === category && r.dataType === dt && r.adjusted === "yes");
+  const official = new Map(pick("MPCSM").map((r) => [r.time, r.value]));
+  const lv = pick("SM").sort((a, b) => a.time.localeCompare(b.time));
+  return lv.map((r, i) => {
+    const fromLevels = i > 0 && lv[i - 1]!.value > 0 ? Math.round((r.value / lv[i - 1]!.value - 1) * 1e5) / 1e3 : null;
+    const published = official.get(r.time) ?? null;
+    return { month: r.time, level: r.value, pch: published ?? fromLevels, published, fromLevels };
+  });
 }
 
 export async function fetchMarts(key: string, opts: GetOptions, now: Date = new Date()): Promise<MartsRow[]> {

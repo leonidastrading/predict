@@ -80,8 +80,9 @@ describe("Census retail", () => {
     expect(rows).toHaveLength(4);
     expect(rows[3]!.value).toBe(120000);
     expect(retailChanges(rows)).toEqual([
-      { month: "2026-08", level: 700000, pch: null },
-      { month: "2026-09", level: 707000, pch: 1 },
+      { month: "2026-08", level: 700000, pch: null, published: null, fromLevels: null },
+      // Census's own published change (0.4) is the figure used; the change from the levels (1) is kept as a check.
+      { month: "2026-09", level: 707000, pch: 0.4, published: 0.4, fromLevels: 1 },
     ]);
   });
   it("quotes the page Census sends instead of data", () => {
