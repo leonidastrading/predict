@@ -83,6 +83,16 @@ export interface LedgerCall extends CallRow {
   latestReadAt: Date | null;
   /** Calls in one group (one release, one event, or linked through them) share one coin in the luck test and one cap in the book. */
   luckGroup: string;
+  /**
+   * Our side's price now, for display only (never an input to any call or score):
+   * what it paid out once settled, else the last two-sided midpoint before the
+   * close, else the latest one while the market is open.
+   */
+  nowPrice: number | null;
+  nowBasis: "settled" | "at close" | "latest" | null;
+  nowAt: Date | null;
+  /** nowPrice minus what our side cost on the call, dollars per contract, before fees. */
+  pnlPerContract: number | null;
 }
 
 export interface PositionLeg {
@@ -287,6 +297,26 @@ export function computeLedger(
     } else if (!mk.close) clvReason = "no two-sided price logged before the close";
     else clv = closingLineValue(c.side, entry, mk.close.yesMid);
 
+    // Where our side stands now (display only).
+    let nowPrice: number | null = null;
+    let nowBasis: LedgerCall["nowBasis"] = null;
+    let nowAt: Date | null = null;
+    const settled = resolution ? payoutPerContract(c.side, resolution.outcome, resolution.settlementValue) : null;
+    if (settled !== null) {
+      nowPrice = settled;
+      nowBasis = "settled";
+      nowAt = resolution!.resolvedAt ?? resolution!.seenAt;
+    } else if (mk?.closedAt && mk.close) {
+      nowPrice = round6(sideMid(c.side, mk.close.yesMid));
+      nowBasis = "at close";
+      nowAt = mk.close.readAt;
+    } else if (mk?.latest && !mk.closedAt) {
+      nowPrice = round6(sideMid(c.side, mk.latest.yesMid));
+      nowBasis = "latest";
+      nowAt = mk.latest.readAt;
+    }
+    const pnlPerContract = nowPrice !== null && entry !== null ? round6(nowPrice - entry) : null;
+
     return {
       ...c,
       resolution,
@@ -304,6 +334,10 @@ export function computeLedger(
       latestYesMid: mk?.latest?.yesMid ?? null,
       latestReadAt: mk?.latest?.readAt ?? null,
       luckGroup: groupOf.get(c.id)!,
+      nowPrice,
+      nowBasis,
+      nowAt,
+      pnlPerContract,
     };
   });
 

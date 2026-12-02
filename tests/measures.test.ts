@@ -60,6 +60,7 @@ function call(over: Partial<CallRow> = {}): CallRow {
     extra: {},
     closeTime: null,
     eventId: null,
+    currentCloseTime: null,
     ...over,
   };
 }
@@ -191,6 +192,25 @@ describe("the new measures in the ledger", () => {
     expect(desk.clvCalls).toBe(2);
     near(desk.clvBeat, 0.5);
     expect(desk.moveCalls).toBe(1);
+    // Where each call's side stands now, for display: at the close, the latest price, or nothing known.
+    expect([la!.nowBasis, lb!.nowBasis, lc!.nowBasis, ld!.nowBasis]).toEqual(["at close", "at close", "latest", null]);
+    near(la!.pnlPerContract, 0.15);
+    near(lb!.nowPrice, 0.45);
+    near(lb!.pnlPerContract, 0.45 - 0.62);
+    near(lc!.pnlPerContract, 0.05);
+    expect(ld!.pnlPerContract).toBeNull();
+  });
+
+  it("once settled, values our side at what it paid out", () => {
+    const a = call({ id: 131, marketId: "S1" });
+    const b = call({ id: 132, marketId: "S2", side: "no", fillAvgPrice: 0.62 });
+    const l = computeLedger([a, b], new Map([["kalshi|S1", res("yes")], ["kalshi|S2", res("yes")]]), book);
+    const [la, lb] = l.calls;
+    expect(la!.nowBasis).toBe("settled");
+    near(la!.nowPrice, 1);
+    near(la!.pnlPerContract, 1 - la!.entryPrice!);
+    near(lb!.nowPrice, 0);
+    near(lb!.pnlPerContract, -0.62);
   });
 
   it("splits scored calls into an earlier and a later half, and bins them for calibration", () => {

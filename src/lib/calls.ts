@@ -253,6 +253,8 @@ export interface CallRow {
   groupId: string | null;
   extra: Record<string, unknown>;
   closeTime: Date | null;
+  /** The market's close time as the venue lists it now (venues sometimes move it after a call). For display only. */
+  currentCloseTime: Date | null;
   /** The venue's event the market belongs to, as logged at the call. */
   eventId: string | null;
 }
@@ -301,13 +303,16 @@ export function toCallRow(r: CallDbRow): CallRow {
     groupId: (r.group_id as string) ?? null,
     extra: (r.extra as Record<string, unknown>) ?? {},
     closeTime: r.close_time ? new Date(r.close_time as string) : null,
+    currentCloseTime: r.current_close_time ? new Date(r.current_close_time as string) : r.close_time ? new Date(r.close_time as string) : null,
     eventId: (r.event_id as string) ?? null,
   };
 }
 
 const CALL_SELECT = `
-  SELECT c.*, v.title, v.close_time, v.event_id
-  FROM calls c JOIN market_versions v ON v.id = c.market_version_id`;
+  SELECT c.*, v.title, v.close_time, v.event_id, lv.close_time AS current_close_time
+  FROM calls c JOIN market_versions v ON v.id = c.market_version_id
+  LEFT JOIN markets m ON m.venue = c.venue AND m.market_id = c.market_id
+  LEFT JOIN market_versions lv ON lv.id = m.latest_version_id`;
 
 export async function loadCalls(): Promise<CallRow[]> {
   const rows = await q<CallDbRow>(`${CALL_SELECT} ORDER BY c.made_at ASC, c.id ASC`);

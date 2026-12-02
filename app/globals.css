@@ -91,6 +91,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
 .chip.ok { color: var(--ok); }
 .chip.bad { color: var(--bad); }
+.nowrap { white-space: nowrap; }
+.up { color: var(--ok); }
+.down { color: var(--bad); }
 .chip.warn { color: var(--warn); }
 
 .alert { border: 1px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 10px 14px; background: var(--surface); }

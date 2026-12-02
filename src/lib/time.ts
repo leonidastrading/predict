@@ -57,3 +57,18 @@ export function ago(v: Date | string | number | null | undefined, now: Date = ne
   const days = Math.round(h / 24);
   return `about ${days} days ago`;
 }
+
+/** Plain-language time until a moment: "3 days 4 hours", "5 hours 12 minutes", "40 minutes", or null once it has passed. */
+export function timeLeft(v: Date | string | number | null | undefined, now: Date = new Date()): string | null {
+  const d = toDate(v);
+  if (!d) return null;
+  const mins = Math.floor((d.getTime() - now.getTime()) / 60_000);
+  if (mins < 0) return null;
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const minutes = mins % 60;
+  const unit = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (days > 0) return hours > 0 ? `${unit(days, "day")} ${unit(hours, "hour")}` : unit(days, "day");
+  if (hours > 0) return minutes > 0 ? `${unit(hours, "hour")} ${unit(minutes, "minute")}` : unit(hours, "hour");
+  return mins < 1 ? "under a minute" : unit(minutes, "minute");
+}

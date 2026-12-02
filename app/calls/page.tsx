@@ -2,13 +2,18 @@ import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { statusOf } from "@/lib/callStatus";
 import { buildLedger } from "@/lib/ledger";
-import { pct } from "@/lib/num";
-import { fmtET } from "@/lib/time";
+import { pct, usd } from "@/lib/num";
+import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
 
 export const dynamic = "force-dynamic";
 
 type SP = Record<string, string | string[] | undefined>;
+
+const NOW_LABEL = { settled: "settled", "at close": "at the close", latest: "latest price" } as const;
+const cents = (p: number) => `${(p * 100).toFixed(1)}¢`;
+const signedCents = (p: number) => `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.abs(p * 100).toFixed(1)}¢`;
+const signedUsd = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${usd(Math.abs(n))}`;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function CallsPage({ searchParams }: { searchParams: Promise<SP> }) {
@@ -25,6 +30,17 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (show === "unscored") rows = rows.filter((c) => !c.score.scored && c.score.reason !== "not resolved yet");
   const total = rows.length;
   rows = rows.slice(0, 300);
+  const now = new Date();
+  // The paper book's holding from each call, marked at our side's price now (before any exit fee).
+  const held = new Map<number, { contracts: number; pnl: number | null; open: boolean }>();
+  const byId = new Map(ledger.calls.map((c) => [c.id, c]));
+  for (const p of ledger.positions) {
+    for (const leg of p.legs) {
+      const c = byId.get(leg.callId);
+      const mark = leg.payout !== null ? leg.payout : c?.nowPrice != null ? leg.contracts * c.nowPrice : null;
+      held.set(leg.callId, { contracts: leg.contracts, pnl: mark === null ? null : mark - leg.cost - leg.fee, open: p.status === "open" });
+    }
+  }
 
   return (
     <>
@@ -71,13 +87,17 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <th className="num">Ours</th>
               <th className="num">Market</th>
               <th className="num">Edge after fees</th>
+              <th className="num">Entry</th>
+              <th className="num">Now</th>
+              <th className="num">Up or down, a contract</th>
+              <th>Time left to the close</th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={12} className="muted">
                   No calls yet. The cross-venue spread desk writes calls once pairs are confirmed and a spread survives both
                   venues&apos; fees.
                 </td>
@@ -108,6 +128,46 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   <td className="num">{pct(c.ourProbYes, 1)}</td>
                   <td className="num">{c.yesMid === null ? "none" : pct(c.yesMid, 1)}</td>
                   <td className="num">{c.edgeAfterFees === null ? "none" : `${(c.edgeAfterFees * 100).toFixed(1)}¢`}</td>
+                  <td className="num">{c.entryPrice === null ? <span className="muted">nothing to buy</span> : cents(c.entryPrice)}</td>
+                  <td className="num nowrap">
+                    {c.nowPrice === null ? (
+                      <span className="muted">no price yet</span>
+                    ) : (
+                      <>
+                        {cents(c.nowPrice)}
+                        <div className="muted small">{NOW_LABEL[c.nowBasis!]}</div>
+                      </>
+                    )}
+                  </td>
+                  <td className="num">
+                    {c.pnlPerContract === null ? (
+                      <span className="muted">none</span>
+                    ) : (
+                      <span className={`nowrap ${c.pnlPerContract > 0 ? "up" : c.pnlPerContract < 0 ? "down" : ""}`}>{signedCents(c.pnlPerContract)}</span>
+                    )}
+                    {held.has(c.id) && (
+                      <div className="small">
+                        {held.get(c.id)!.pnl === null ? (
+                          <span className="muted">in the book</span>
+                        ) : (
+                          <span className={held.get(c.id)!.pnl! > 0 ? "up" : held.get(c.id)!.pnl! < 0 ? "down" : ""}>
+                            book {signedUsd(held.get(c.id)!.pnl!)}
+                            {held.get(c.id)!.open ? " if sold now" : ""}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                  <td className="small nowrap">
+                    {c.currentCloseTime === null ? (
+                      <span className="muted">not known</span>
+                    ) : (
+                      <>
+                        {timeLeft(c.currentCloseTime, now) ?? "closed"}
+                        <div className="muted">{fmtET(c.currentCloseTime)}</div>
+                      </>
+                    )}
+                  </td>
                   <td>
                     <span className={`chip ${st.tone}`}>{st.text}</span>
                   </td>
@@ -119,7 +179,13 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
       </div>
       <p className="muted small">
         Showing {rows.length.toLocaleString()} of {total.toLocaleString()}. &quot;Ours&quot; and &quot;Market&quot; are the
-        probability of YES: ours, and the market&apos;s mid price at the moment of the call.
+        probability of YES: ours, and the market&apos;s mid price at the moment of the call. &quot;Time left&quot; counts
+        down to the market&apos;s close as the venue lists it now; the result can come some time after the close.
+        &quot;Entry&quot; is what our side cost at the call (the average fill, else the best ask). &quot;Now&quot; is our
+        side&apos;s price: what it paid out once settled, else the midpoint just before the close, else the latest
+        midpoint. &quot;Up or down&quot; is the difference, per contract and before fees; for calls the paper book
+        holds, it also shows the book&apos;s dollars after the entry fee (for an open holding, as if sold at the midpoint
+        now, before any exit fee). These are shown after the fact and are never used to make or score a call.
       </p>
     </>
   );
