@@ -218,7 +218,7 @@ export default async function Home() {
                   <tr key={f.id}>
                     <td>{FORECAST_NAMES[indicator] ?? indicator}</td>
                     <td>{periodLabel(period)}</td>
-                    <td className="num">{f.value === null ? "none" : `${f.value.toFixed(2)}%`}</td>
+                    <td className="num">{f.value === null ? "none" : `${(Math.abs(f.value) < 0.005 ? 0 : f.value).toFixed(2)}%`}</td>
                     <td className="small">
                       {f.url ? (
                         <a href={f.url} rel="noreferrer" target="_blank">
