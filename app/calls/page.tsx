@@ -1,6 +1,6 @@
 import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
-import { statusOf } from "@/lib/callStatus";
+import { marketClosed, statusOf } from "@/lib/callStatus";
 import { buildLedger } from "@/lib/ledger";
 import { pct, usd } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
@@ -21,16 +21,18 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   const desk = one(sp.desk);
   const show = one(sp.show) || "all";
   const ledger = await buildLedger();
+  const now = new Date();
   const desks = [...new Set(ledger.calls.map((c) => c.desk))].sort();
   let rows = [...ledger.calls].reverse();
   if (desk) rows = rows.filter((c) => c.desk === desk);
   if (show === "first") rows = rows.filter((c) => c.repeatOf === null);
   if (show === "scored") rows = rows.filter((c) => c.score.scored);
   if (show === "waiting") rows = rows.filter((c) => c.score.reason === "not resolved yet");
+  if (show === "closed") rows = rows.filter((c) => marketClosed(c, now));
+  if (show === "open") rows = rows.filter((c) => !marketClosed(c, now));
   if (show === "unscored") rows = rows.filter((c) => !c.score.scored && c.score.reason !== "not resolved yet");
   const total = rows.length;
   rows = rows.slice(0, 300);
-  const now = new Date();
   // The paper book's holding from each call, marked at our side's price now (before any exit fee).
   const held = new Map<number, { contracts: number; pnl: number | null; open: boolean }>();
   const byId = new Map(ledger.calls.map((c) => [c.id, c]));
@@ -66,6 +68,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <select name="show" defaultValue={show}>
             <option value="all">All calls</option>
             <option value="first">First calls only (no repeats)</option>
+            <option value="closed">Closed markets only</option>
+            <option value="open">Open markets only</option>
             <option value="scored">Scored</option>
             <option value="waiting">Waiting for a result</option>
             <option value="unscored">Not scored, with the reason</option>

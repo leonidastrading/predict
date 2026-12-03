@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { marketClosed } from "@/lib/callStatus";
 import { timeLeft } from "@/lib/time";
 
 describe("time left before a market closes", () => {
@@ -15,5 +16,19 @@ describe("time left before a market closes", () => {
   it("is null once the close has passed or is unknown", () => {
     expect(timeLeft(at(-5), now)).toBeNull();
     expect(timeLeft(null, now)).toBeNull();
+  });
+});
+
+describe("closed-markets filter", () => {
+  const now = new Date("2026-12-03T12:00:00Z");
+  const base = { resolution: null, nowBasis: null, currentCloseTime: null } as Parameters<typeof marketClosed>[0];
+  it("counts a market as closed once settled, priced at the close, or past its close time", () => {
+    expect(marketClosed({ ...base, nowBasis: "settled" }, now)).toBe(true);
+    expect(marketClosed({ ...base, nowBasis: "at close" }, now)).toBe(true);
+    expect(marketClosed({ ...base, currentCloseTime: new Date("2026-12-03T11:59:00Z") }, now)).toBe(true);
+  });
+  it("keeps a market open before its close time, or with no close time", () => {
+    expect(marketClosed({ ...base, nowBasis: "latest", currentCloseTime: new Date("2026-12-10T13:29:00Z") }, now)).toBe(false);
+    expect(marketClosed(base, now)).toBe(false);
   });
 });
