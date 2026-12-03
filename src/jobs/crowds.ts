@@ -21,6 +21,7 @@ interface Ours {
   market_id: string;
   title: string;
   subtitle: string | null;
+  close_time: string | Date | null;
   yes_bid: string | null;
   yes_ask: string | null;
 }
@@ -68,14 +69,14 @@ export function matchCrowd(ours: { key: string; text: string }[], crowd: CrowdQu
 }
 
 /** Watched open markets as text to match, with each one's current mid when two-sided. */
-export async function loadWatchedForCrowds(): Promise<{ docs: { key: string; text: string }[]; mids: Map<string, number | null> }> {
+export async function loadWatchedForCrowds(): Promise<{ docs: { key: string; text: string; closeTime: Date | null }[]; mids: Map<string, number | null> }> {
   const ours = await q<Ours>(
-    `SELECT m.venue, m.market_id, v.title, v.subtitle, s.yes_bid, s.yes_ask
+    `SELECT m.venue, m.market_id, v.title, v.subtitle, v.close_time, s.yes_bid, s.yes_ask
      FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
      LEFT JOIN LATERAL (SELECT yes_bid, yes_ask FROM price_snapshots s WHERE s.venue = m.venue AND s.market_id = m.market_id ORDER BY read_at DESC LIMIT 1) s ON true
      WHERE m.watched AND NOT m.resolved ORDER BY m.last_volume_24h DESC NULLS LAST`,
   );
-  const docs = ours.map((o) => ({ key: `${o.venue}:${o.market_id}`, text: `${o.title} ${o.subtitle ?? ""}` }));
+  const docs = ours.map((o) => ({ key: `${o.venue}:${o.market_id}`, text: `${o.title} ${o.subtitle ?? ""}`, closeTime: o.close_time ? new Date(o.close_time) : null }));
   const mids = new Map<string, number | null>(ours.map((o) => {
     const b = num(o.yes_bid);
     const a = num(o.yes_ask);

@@ -12,6 +12,7 @@ import { runFees } from "@/jobs/fees";
 import { runOfficial } from "@/jobs/official";
 import { runOptions } from "@/jobs/options";
 import { runCrowds } from "@/jobs/crowds";
+import { runPolyIntl } from "@/jobs/polyintl";
 import { runKeyed } from "@/jobs/keyed";
 import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
@@ -38,6 +39,7 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   official: runOfficial,
   options: runOptions,
   crowds: runCrowds,
+  polyintl: runPolyIntl,
   keyed: runKeyed,
 };
 

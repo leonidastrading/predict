@@ -87,7 +87,7 @@ export interface Candidate {
  * For each Polymarket US market, the Kalshi markets that read most alike.
  * Similarity is the cosine of the two word sets weighted by rarity (IDF).
  */
-export function findCandidates(polyus: MatchDoc[], kalshi: MatchDoc[], rules = CANDIDATE_RULES): Candidate[] {
+export function findCandidates(polyus: MatchDoc[], kalshi: MatchDoc[], rules: { [K in keyof typeof CANDIDATE_RULES]: number } = CANDIDATE_RULES): Candidate[] {
   const kTokens = kalshi.map((d) => tokenize(d.text));
   const pTokens = polyus.map((d) => tokenize(d.text));
   const total = kalshi.length + polyus.length;

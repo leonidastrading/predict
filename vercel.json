@@ -68,6 +68,10 @@
     {
       "path": "/api/cron/keyed",
       "schedule": "22 * * * *"
+    },
+    {
+      "path": "/api/cron/polyintl",
+      "schedule": "17 * * * *"
     }
   ]
 }

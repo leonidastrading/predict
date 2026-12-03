@@ -8,6 +8,9 @@ import { pairDisplays } from "@/desks/gap/scan";
 import { GAP_RULES } from "@/rules/gap";
 import { KALSHI_FEE_RULES } from "@/rules/fees";
 import { SPREAD_STUDY, lagByFeed, spreadStudy, summarize } from "@/desks/news/spreads";
+import { intlComparisons } from "@/jobs/polyintl";
+import { POLYINTL_RULES } from "@/sources/polyintl";
+import { VENUE_LABEL } from "@/venues/types";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +61,11 @@ export default async function SpreadsPage() {
   const shown = await pairDisplays(active);
   const study = await spreadStudy();
   const sum = summarize(study);
+  const intl = await intlComparisons();
+  const intlRows = intl.rows
+    .filter((r) => r.ourMid !== null)
+    .sort((a, b) => Math.abs(b.theirP - b.ourMid!) - Math.abs(a.theirP - a.ourMid!));
+  const intlBig = intlRows.filter((r) => Math.abs(r.theirP - r.ourMid!) >= POLYINTL_RULES.flagAt).length;
   const c = (v: number | null) => (v === null ? "none" : `${v >= 0 ? "+" : "-"}${Math.abs(v * 100).toFixed(1)}¢`);
   const hasKey = aiKeyPresent();
 
@@ -208,6 +216,57 @@ export default async function SpreadsPage() {
         Showing the latest 150 near-misses. Markets closing within {PAIR_RULES.minHoursToClose} hours are not matched,
         so daily markets (crypto prices, weather) are left out for now.
       </p>
+
+      <h2>Against international Polymarket (reference only)</h2>
+      <p className="small muted">
+        International Polymarket (polymarket.com) cannot be used from the US, so it is never a place for calls. Its prices
+        are read every hour and matched to watched Kalshi and Polymarket US markets by their wording, the numbers they
+        name and their deadlines. A match by wording is not a checked match: read both questions before trusting a
+        difference. {intl.runAt ? `Last read ${fmtET(intl.runAt)}.` : "Not read yet."} {intlRows.length.toLocaleString()}{" "}
+        market(s) matched with a price on both sides, {intlBig.toLocaleString()} differing by{" "}
+        {Math.round(POLYINTL_RULES.flagAt * 100)} points or more. Largest differences first.
+      </p>
+      {intlRows.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Our market</th>
+                <th>International question</th>
+                <th className="num">Our price</th>
+                <th className="num">International</th>
+                <th className="num">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {intlRows.slice(0, 60).map((r) => (
+                <tr key={`${r.venue}:${r.marketId}`}>
+                  <td>
+                    <Link href={`/markets/${r.venue}/${encodeURIComponent(r.marketId)}`}>{r.title}</Link>
+                    <div className="muted small">{VENUE_LABEL[r.venue as keyof typeof VENUE_LABEL] ?? r.venue}</div>
+                  </td>
+                  <td>
+                    {r.theirUrl ? (
+                      <a href={r.theirUrl} target="_blank" rel="noreferrer">
+                        {r.theirQuestion}
+                      </a>
+                    ) : (
+                      r.theirQuestion
+                    )}
+                    <div className="muted small">wording match {r.matchScore === null ? "" : pct(r.matchScore, 0)}</div>
+                  </td>
+                  <td className="num">{price(r.ourMid)}</td>
+                  <td className="num">{price(r.theirP)}</td>
+                  <td className="num">
+                    {r.theirP - r.ourMid! >= 0 ? "+" : "−"}
+                    {Math.abs((r.theirP - r.ourMid!) * 100).toFixed(1)} points
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <h2>Around the news: do spreads widen?</h2>
       <p className="small muted">

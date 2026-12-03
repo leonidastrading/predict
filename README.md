@@ -125,6 +125,12 @@ refuses unregistered callers from shared addresses.
 - Federal Register presidential documents join the news feeds.
 - `src/jobs/probe.ts` asks every source from Vercel once a day (and at once
   when the list changes) and logs which side refuses.
+- International Polymarket (`src/sources/polyintl.ts`, `src/jobs/polyintl.ts`, hourly cron):
+  polymarket.com's public market list, read only. US users cannot trade there,
+  so it is never a venue for calls. Open YES/NO markets (sports left out) are
+  matched to watched markets by wording, equal numbers, equal negations and
+  deadlines within three days, and logged as `crowd.polyintl`. The Spreads page
+  lists the largest differences. A wording match is not a checked match.
 - Keyed sources (`src/sources/keyed.ts`, `src/jobs/keyed.ts`, hourly cron, each
   service on its own schedule with its own Source Health line, logged only):
   BEA GDP (table T10101), Census advance retail sales (MARTS), EIA gasoline and

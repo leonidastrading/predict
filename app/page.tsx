@@ -48,6 +48,7 @@ const LOGGED_NAMES: Record<string, string> = {
   "crowd.metaculus": "Metaculus, matched to watched markets",
   "crowd.predictit": "PredictIt, matched to watched markets",
   "crowd.manifold": "Manifold, matched to watched markets",
+  "crowd.polyintl": "International Polymarket, matched to watched markets",
   "deribit.implied": "Deribit options-implied odds",
   "wikipedia.pageviews": "Wikipedia pageviews",
   "openmeteo.ensemble": "Open-Meteo ensemble temperatures",
