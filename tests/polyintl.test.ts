@@ -4,13 +4,14 @@ import { matchIntl, numbersAgree, parseGamma, wordsAgree } from "@/sources/polyi
 // Shapes as read live from gamma-api.polymarket.com/markets on 2026-12-03.
 
 describe("international Polymarket reader", () => {
-  it("keeps open YES/NO markets, reads the midpoint, and leaves out sports and other outcome sets", () => {
+  it("keeps open YES/NO markets, reads the midpoint, and leaves out sports, temperatures and other outcome sets", () => {
     const qs = parseGamma([
       { id: "1", question: "Will the Fed cut rates by 25 bps after the December 2026 meeting?", slug: "fed-25", outcomes: '["Yes", "No"]', outcomePrices: '["0.04", "0.96"]', bestBid: 0.03, bestAsk: 0.05, endDate: "2026-12-09T23:59:00Z", active: true, closed: false, acceptingOrders: true, events: [{ slug: "fed-decision-in-december" }] },
       { id: "2", question: "Chiefs vs. Rams", outcomes: '["Chiefs", "Rams"]', outcomePrices: '["0.52", "0.48"]', bestBid: 0.51, bestAsk: 0.53 },
       { id: "3", question: "Will the Chiefs win?", outcomes: '["Yes", "No"]', outcomePrices: '["0.5", "0.5"]', bestBid: 0.49, bestAsk: 0.51, sportsMarketType: "moneyline" },
       { id: "4", question: "Thin market?", outcomes: '["Yes", "No"]', outcomePrices: '["0.3", "0.7"]', bestBid: 0.1, bestAsk: 0.6, lastTradePrice: 0.35 },
       { id: "5", question: "Closed?", outcomes: '["Yes", "No"]', outcomePrices: '["1", "0"]', closed: true },
+      { id: "6", question: "Will the highest temperature in Chicago be between 60-61°F on December 3?", outcomes: '["Yes", "No"]', bestBid: 0.005, bestAsk: 0.007 },
     ]);
     expect(qs.map((x) => x.id)).toEqual(["polyintl:1", "polyintl:4"]);
     expect(qs[0]).toMatchObject({ p: 0.04, basis: "midpoint", url: "https://polymarket.com/event/fed-decision-in-december" });

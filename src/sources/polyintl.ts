@@ -83,6 +83,10 @@ export function parseGamma(rows: GammaMarket[]): IntlQuestion[] {
     const outcomes = jsonList(m.outcomes);
     if (outcomes.length !== 2 || outcomes[0] !== "Yes" || outcomes[1] !== "No") continue;
     if (!m.question || !m.id) continue;
+    // Temperature markets name a city, not the station that settles them, and the
+    // two venues can settle on different stations (seen 2026-12-03: Chicago,
+    // where Polymarket US settles on Midway). The weather desk covers them.
+    if (/\btemperature\b/i.test(m.question)) continue;
     const bid = fin(m.bestBid);
     const ask = fin(m.bestAsk);
     let p: number | null = null;
