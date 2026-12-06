@@ -236,6 +236,11 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   position the book cannot pay for is skipped; money comes back only when a
   position settles), the smallest edge to take, and the most positions open at
   once. Changing them re-runs the book from the same calls.
+- RSS feed at `/feed.xml`: each new call from our own desks (first calls,
+  no repeats) and each call's result once published, newest first, 100 items.
+  `?baselines=1` adds the comparison strategies, `?desk=news` keeps one desk,
+  `?results=0` leaves out results. It sits behind the same sign-in as every
+  page, so the reader must send the site's username and password.
 - CSV exports: `calls` (each call as logged, with notes), `ledger` (each call's
   result, score, hit, closing line and luck group), `book` (positions and the
   ideas not taken, with why), `scoreboard` (every desk measure),

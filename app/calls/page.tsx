@@ -79,6 +79,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
         <a className="small" href="/api/export/calls">
           Download all calls (CSV)
         </a>
+        <a className="small" href="/feed.xml">
+          RSS feed (calls and results)
+        </a>
       </form>
       <div className="table-wrap">
         <table>

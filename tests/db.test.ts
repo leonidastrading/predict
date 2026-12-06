@@ -545,3 +545,24 @@ describe("selling early, after the fact", () => {
     expect(days[2]!.high).toMatchObject({ bid: 0.55, sold: 10 });
   });
 });
+
+describe("RSS feed of the calls", () => {
+  it("lists our own first calls and their results, newest first, with the baselines left out unless asked", async () => {
+    const { FEED_DEFAULTS, feedItems, renderRss } = await import("@/lib/feed");
+    const ours = await makeCall({ marketId: "feed-a", desk: "news", madeAt: new Date("2026-12-01T15:00:00Z") });
+    await makeCall({ marketId: "feed-b", desk: "base.random", madeAt: new Date("2026-12-01T16:00:00Z") });
+    await saveResolution({ venue: "polyus", marketId: "feed-a", outcome: "yes", settlementValue: 1, resolvedAt: null, source: "test", venueStatus: null, raw: {} });
+    const l = await buildLedger();
+    const items = feedItems(l.calls, FEED_DEFAULTS, "https://example.test");
+    expect(items.map((i) => i.guid)).toEqual([`result-${ours.ids[0]}`, `call-${ours.ids[0]}`]);
+    expect(items[0]!.title).toMatch(/won \+\$/);
+    expect(items[1]!.link).toBe(`https://example.test/calls/${ours.ids[0]}`);
+    expect(feedItems(l.calls, { ...FEED_DEFAULTS, baselines: true }, "o").map((i) => i.guid)).toHaveLength(3);
+    expect(feedItems(l.calls, { ...FEED_DEFAULTS, results: false }, "o").map((i) => i.guid)).toEqual([`call-${ours.ids[0]}`]);
+
+    const xml = renderRss([{ ...items[1]!, title: 'A & B <"x">' }], "https://example.test", "Predict calls", new Date("2026-12-06T12:00:00Z"));
+    expect(xml).toContain("<title>A &amp; B &lt;&quot;x&quot;&gt;</title>");
+    expect(xml).toContain(`<pubDate>Tue, 01 Dec 2026 15:00:00 GMT</pubDate>`);
+    expect(xml).not.toMatch(/<p>/); // the description's HTML is escaped
+  });
+});
