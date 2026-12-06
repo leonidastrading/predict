@@ -38,6 +38,15 @@ export const MEASURE_RULES = {
     noDepth: "a price read from a venue's market list shows no depth: the whole fill is counted as sold at the best bid",
     use: "a yardstick known only afterwards: it never changes a call, its score or the paper book, which holds every call to its result",
   },
+  takeProfit: {
+    /** Our side's best bid at or above this, in dollars a contract (owner's decision, Dec 6, 2026). */
+    at: 0.89,
+    rule: "a rule set before any result: at the first price logged after the call and before the close where our side's best bid is 89¢ or more, sell the whole paper fill into the bids shown, best first, after the selling fee; whatever the bids shown cannot take is held to the result",
+    onlyBelow: "only for first calls with a paper fill bought below 89¢ a contract",
+    noDepth: "a price read from a venue's market list shows no depth: the whole fill is counted as sold at the best bid",
+    compare: "against holding the same calls to their result, over the calls whose result is published",
+    use: "a comparison only: it never changes a call, its score or the paper book, which holds every call to its result",
+  },
 } as const;
 
 /** True when the side bought won. */
@@ -338,4 +347,36 @@ export function exitDays(c: ExitCall, snaps: ExitSnapshot[]): ExitDay[] {
     }
   }
   return [...days.values()];
+}
+
+// ---------- take profit (a pre-set selling rule, compared with holding) ----------
+
+export interface TakeProfit {
+  /** The sale at the first logged price where our side's bid reached the threshold. */
+  exit: ExitValue;
+  /** Contracts the bids shown could not take, held to the result. */
+  held: number;
+  /** The whole call under the rule: the sale plus what was held; null while what was held has no result. */
+  pnl: number | null;
+}
+
+/** True when the take-profit rule applies to a call: a fill bought below the threshold. */
+export function takeProfitApplies(c: Pick<ExitCall, "fillContracts" | "entryPrice">): boolean {
+  return c.fillContracts > 0 && c.entryPrice !== null && c.entryPrice < MEASURE_RULES.takeProfit.at - 1e-9;
+}
+
+/**
+ * The call under the take-profit rule, given the first logged price at or
+ * above the threshold (null when there was none) and what one contract of our
+ * side paid at the result (null while there is none).
+ */
+export function takeProfitResult(c: ExitCall, trigger: ExitSnapshot | null, payPerContract: number | null): TakeProfit | null {
+  if (!trigger || !takeProfitApplies(c)) return null;
+  const exit = exitValue(c, trigger);
+  if (!exit || exit.bid < MEASURE_RULES.takeProfit.at - 1e-9) return null;
+  const held = c.fillContracts - exit.sold;
+  if (held <= 0) return { exit, held: 0, pnl: exit.pnl };
+  if (payPerContract === null) return { exit, held, pnl: null };
+  const heldCost = ((c.fillCost + c.fillFee) * held) / c.fillContracts;
+  return { exit, held, pnl: Math.round((exit.pnl + held * payPerContract - heldCost) * 100) / 100 };
 }

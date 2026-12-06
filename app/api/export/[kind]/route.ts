@@ -29,6 +29,7 @@ const LEDGER_COLS = [
   "move_since_call", "luck_group",
   "best_exit_at", "best_exit_bid", "best_exit_contracts_sellable", "best_exit_depth_shown", "best_exit_pnl",
   "worst_exit_at", "worst_exit_bid", "worst_exit_contracts_sellable", "worst_exit_depth_shown", "worst_exit_pnl",
+  "take_profit_applies", "take_profit_at", "take_profit_bid", "take_profit_sold", "take_profit_held", "take_profit_pnl",
 ];
 const SCOREBOARD_COLS = [
   "desk", "baseline", "calls", "repeats", "scored", "waiting", "not_scored", "brier_ours", "brier_market",
@@ -37,7 +38,8 @@ const SCOREBOARD_COLS = [
   "luck_random_did_as_well", "luck_tries", "luck_verdict", "earlier_calls", "earlier_from", "earlier_to",
   "earlier_brier_ours", "earlier_brier_market", "earlier_hit_rate", "earlier_ref_pnl", "later_calls", "later_from",
   "later_to", "later_brier_ours", "later_brier_market", "later_hit_rate", "later_ref_pnl", "ref_resolved", "ref_staked",
-  "ref_pnl", "book_positions_open", "book_positions_closed", "book_staked", "book_fees", "book_pnl", "as_of",
+  "ref_pnl", "book_positions_open", "book_positions_closed", "book_staked", "book_fees", "book_pnl",
+  "take_profit_calls", "take_profit_sold", "take_profit_pnl", "take_profit_hold_pnl", "take_profit_sold_waiting", "as_of",
 ];
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
@@ -104,7 +106,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
   }
 
   if (kind === "calls" || kind === "ledger" || kind === "book" || kind === "scoreboard" || kind === "calibration") {
-    const l = await buildLedger({ exits: kind === "ledger" });
+    const l = await buildLedger({ exits: kind === "ledger" || kind === "scoreboard" });
 
     if (kind === "calls") {
       // The call exactly as logged, plus any notes (kept apart from the call).
@@ -150,6 +152,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
         worst_exit_at: c.worstExit?.at ?? null, worst_exit_bid: c.worstExit?.bid ?? null,
         worst_exit_contracts_sellable: c.worstExit?.sold ?? null, worst_exit_depth_shown: c.worstExit?.depthKnown ?? null,
         worst_exit_pnl: c.worstExit?.pnl ?? null,
+        take_profit_applies: c.takeProfitApplies,
+        take_profit_at: c.takeProfit?.exit.at ?? null, take_profit_bid: c.takeProfit?.exit.bid ?? null,
+        take_profit_sold: c.takeProfit?.exit.sold ?? null, take_profit_held: c.takeProfit?.held ?? null,
+        take_profit_pnl: c.takeProfit?.pnl ?? null,
       }));
       return csvResponse(`ledger-${day}.csv`, toCsv(LEDGER_COLS, rows));
     }
@@ -172,7 +178,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
         later_brier_ours: d.halves?.later.brierOurs ?? "", later_brier_market: d.halves?.later.brierMarket ?? "",
         later_hit_rate: d.halves?.later.hitRate ?? "", later_ref_pnl: d.halves?.later.refPnl ?? "",
         ref_resolved: d.refResolved, ref_staked: d.refStaked, ref_pnl: d.refPnl, book_positions_open: d.positionsOpen,
-        book_positions_closed: d.positionsClosed, book_staked: d.staked, book_fees: d.fees, book_pnl: d.pnl, as_of: l.asOf,
+        book_positions_closed: d.positionsClosed, book_staked: d.staked, book_fees: d.fees, book_pnl: d.pnl,
+        take_profit_calls: d.takeProfit?.calls ?? "", take_profit_sold: d.takeProfit?.triggered ?? "",
+        take_profit_pnl: d.takeProfit?.pnl ?? "", take_profit_hold_pnl: d.takeProfit?.holdPnl ?? "",
+        take_profit_sold_waiting: d.takeProfit?.soldWaiting ?? "", as_of: l.asOf,
       }));
       return csvResponse(`scoreboard-${day}.csv`, toCsv(SCOREBOARD_COLS, rows));
     }

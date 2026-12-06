@@ -22,6 +22,22 @@ export const BASE_RULES = {
   randomSide: "first hex digit of sha256(random|day|venue|market id): even = YES, odd = NO",
   /** Dollars the logged paper fill is sized for, fee included. */
   referenceStake: 100,
+  /**
+   * Only markets whose latest logged price, read within this many hours, has
+   * both a bid and an ask are sampled (owner's decision, Dec 6, 2026).
+   */
+  twoSidedWithinHours: 3,
+  /**
+   * Random pick: called only when the market's YES midpoint is within this
+   * range, so the coin flip is close to an even bet (owner's decision, Dec 6, 2026).
+   */
+  randomBand: [0.35, 0.65],
+  /**
+   * No baseline call when its paper fill's average price would be more than
+   * this many dollars a contract above the best price shown for that side
+   * (owner's decision, Dec 6, 2026).
+   */
+  maxSlippage: 0.02,
 } as const;
 
 export const BASE_DESKS = {

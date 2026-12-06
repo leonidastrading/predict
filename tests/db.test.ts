@@ -518,7 +518,7 @@ describe("migrations on a live database", () => {
 
 describe("selling early, after the fact", () => {
   it("finds the best and worst logged moment to sell between the call and the close, and nothing outside it", async () => {
-    const made = await makeCall({ marketId: "exit-mkt" }); // YES bought at 15:00 UTC Dec 1
+    const made = await makeCall({ marketId: "exit-mkt", desk: "news" }); // YES bought at 15:00 UTC Dec 1
     await getPool().query("UPDATE markets SET close_time = '2026-12-05T00:00:00Z' WHERE market_id = 'exit-mkt'");
     const book = (at: string, bid: number, qty = 500) => ({
       ...bookSnap("polyus", "exit-mkt", new Date(at)),
@@ -543,6 +543,18 @@ describe("selling early, after the fact", () => {
     const days = exitDays(c, await loadExitSnapshots(c.id));
     expect(days.map((d) => d.day)).toEqual(["2026-12-02", "2026-12-03", "2026-12-04"]);
     expect(days[2]!.high).toMatchObject({ bid: 0.55, sold: 10 });
+
+    // Taking profit at 89 cents: the first logged price at or above it (Dec 2, 90¢), compared with holding.
+    expect(c.takeProfitApplies).toBe(true);
+    expect(c.takeProfit!.exit.at.toISOString()).toBe("2026-12-02T18:00:00.000Z");
+    expect(c.takeProfit!.pnl).toBe(c.bestExit!.pnl);
+    await saveResolution({ venue: "polyus", marketId: "exit-mkt", outcome: "no", settlementValue: 0, resolvedAt: null, source: "test", venueStatus: null, raw: {} });
+    const l2 = await buildLedger({ exits: true });
+    const line = l2.desks.find((d) => d.desk === c.desk)!.takeProfit!;
+    expect(line).toMatchObject({ calls: 1, triggered: 1, soldWaiting: 0 });
+    expect(line.pnl).toBeCloseTo(c.takeProfit!.pnl!, 2);
+    expect(line.holdPnl).toBeLessThan(0); // held to a NO result, the YES fill lost everything
+    expect((await buildLedger()).desks[0]!.takeProfit).toBeNull(); // not loaded unless asked
   });
 });
 

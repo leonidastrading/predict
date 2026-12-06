@@ -19,11 +19,14 @@ import {
   luckTest,
   sideMid,
   sideWon,
+  takeProfitApplies,
+  takeProfitResult,
   type CalBin,
   type ExitSnapshot,
   type ExitValue,
   type LuckCall,
   type LuckResult,
+  type TakeProfit,
 } from "@/rules/measures";
 import { RULES_FROZEN } from "@/rules/version";
 import { isBaselineDesk } from "@/desks/base/rules";
@@ -106,12 +109,31 @@ export interface LedgerCall extends CallRow {
    */
   bestExit: ExitValue | null;
   worstExit: ExitValue | null;
+  /** The take-profit rule applies: a first call with a fill bought below its threshold. */
+  takeProfitApplies: boolean;
+  /** The call under the take-profit rule, when our side's bid reached the threshold (a comparison only). */
+  takeProfit: TakeProfit | null;
 }
 
 /** For one call: the logged prices with the highest and the lowest bid for our side, after the call and before the close. */
 export interface ExitExtremes {
   best: ExitSnapshot | null;
   worst: ExitSnapshot | null;
+  /** The first logged price where our side's bid reached the take-profit threshold. */
+  takeProfit: ExitSnapshot | null;
+}
+
+/** One desk's calls under the take-profit rule against holding them, over calls with a published result. */
+export interface TakeProfitLine {
+  /** Calls the rule applies to whose result is published. */
+  calls: number;
+  /** Of those, how many reached the threshold and were sold. */
+  triggered: number;
+  /** Profit or loss under the rule, and holding the same calls to the result. */
+  pnl: number;
+  holdPnl: number;
+  /** Calls sold under the rule whose market has no result yet. */
+  soldWaiting: number;
 }
 
 export interface PositionLeg {
@@ -209,6 +231,8 @@ export interface DeskLine {
   /** Null for the gap desk (a locked pair, not a bet on direction), the baselines, and desks with no results. */
   luck: LuckResult | null;
   luckNote: string;
+  /** Null when the selling prices were not loaded for this page. */
+  takeProfit: TakeProfitLine | null;
 }
 
 export interface HalfLine {
@@ -272,13 +296,24 @@ function bookOf(c: CallRow): BookView {
 }
 
 /** Pure: calls + published results + book settings (+ logged closing prices) -> the whole ledger. */
+function takeProfitLine(cs: LedgerCall[]): TakeProfitLine {
+  const done = cs.filter((c) => c.takeProfitApplies && c.referencePnl !== null);
+  return {
+    calls: done.length,
+    triggered: done.filter((c) => c.takeProfit).length,
+    pnl: round6(done.reduce((s, c) => s + (c.takeProfit?.pnl ?? c.referencePnl!), 0)),
+    holdPnl: round6(done.reduce((s, c) => s + c.referencePnl!, 0)),
+    soldWaiting: cs.filter((c) => c.takeProfit && c.referencePnl === null).length,
+  };
+}
+
 export function computeLedger(
   calls: CallRow[],
   resolutions: Map<string, ResolutionInfo>,
   book: BookSettings,
   asOf: Date = new Date(),
   marks: Map<string, MarketMarks> = new Map(),
-  exits: Map<number, ExitExtremes> = new Map(),
+  exits: Map<number, ExitExtremes> | null = null,
 ): Ledger {
   const ordered = [...calls].sort((a, b) => a.madeAt.getTime() - b.madeAt.getTime() || a.id - b.id);
   const repeatCount = new Map<number, number>();
@@ -338,10 +373,13 @@ export function computeLedger(
     const pnlPerContract = nowPrice !== null && entry !== null ? round6(nowPrice - entry) : null;
 
     // Selling early: a yardstick read after the fact.
-    const ex = c.repeatOf === null && c.fillPossible ? exits.get(c.id) : undefined;
+    const ex = c.repeatOf === null && c.fillPossible ? exits?.get(c.id) : undefined;
     const exitCall = { side: c.side, fillContracts: c.fillContracts, fillCost: c.fillCost, fillFee: c.fillFee, feeTerms: c.feeTerms, entryPrice: entry };
     const bestExit = ex?.best ? exitValue(exitCall, ex.best) : null;
     const worstExit = ex?.worst ? exitValue(exitCall, ex.worst) : null;
+    // Not for the gap desk: its legs are one locked pair, not bets to sell one at a time.
+    const tpApplies = c.repeatOf === null && c.fillPossible && c.desk !== "gap" && takeProfitApplies(exitCall);
+    const takeProfit = tpApplies ? takeProfitResult(exitCall, ex?.takeProfit ?? null, settled) : null;
 
     return {
       ...c,
@@ -366,6 +404,8 @@ export function computeLedger(
       pnlPerContract,
       bestExit,
       worstExit,
+      takeProfitApplies: tpApplies,
+      takeProfit,
     };
   });
 
@@ -632,6 +672,7 @@ export function computeLedger(
         scored.length >= MEASURE_RULES.halves.minCalls ? { earlier: half(scored.slice(0, mid)), later: half(scored.slice(mid)) } : null,
       luck,
       luckNote,
+      takeProfit: exits === null ? null : takeProfitLine(cs),
     };
   });
 
@@ -768,7 +809,8 @@ const toExitSnapshot = (r: ExitRow): ExitSnapshot | null =>
 
 /** For every first call with a fill: its best and worst logged moment to sell, after the call and before the close. */
 export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<number, ExitExtremes>> {
-  const pick = (order: "DESC" | "ASC") =>
+  // "best"/"worst": the highest and lowest bid (earliest on a tie); "tp": the first price at or above the take-profit threshold.
+  const pick = (which: "best" | "worst" | "tp") =>
     q<ExitRow>(
       `WITH w AS (${EXIT_WINDOW})
        SELECT w.id, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
@@ -779,21 +821,24 @@ export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<num
          WHERE s.venue = w.venue AND s.market_id = w.market_id
            AND s.read_at > w.made_at AND s.read_at <= w.end_at
            AND ${SIDE_BID_SQL} > 0 AND ${SIDE_BID_SQL} < 1
-         ORDER BY ${SIDE_BID_SQL} ${order}, s.read_at ASC
+           ${which === "tp" ? `AND ${SIDE_BID_SQL} >= $2` : ""}
+         ORDER BY ${which === "tp" ? "" : `${SIDE_BID_SQL} ${which === "best" ? "DESC" : "ASC"}, `}s.read_at ASC
          LIMIT 1
        ) s ON true`,
-      [asOf],
+      which === "tp" ? [asOf, MEASURE_RULES.takeProfit.at] : [asOf],
     );
   const t0 = Date.now();
-  const [best, worst] = await Promise.all([pick("DESC"), pick("ASC")]);
+  const [best, worst, tp] = await Promise.all([pick("best"), pick("worst"), pick("tp")]);
   logLine({ exitLoader: { calls: best.length, ms: Date.now() - t0 } });
   const out = new Map<number, ExitExtremes>();
-  for (const r of best) out.set(Number(r.id), { best: toExitSnapshot(r), worst: null });
-  for (const r of worst) {
-    const e = out.get(Number(r.id)) ?? { best: null, worst: null };
-    e.worst = toExitSnapshot(r);
-    out.set(Number(r.id), e);
-  }
+  const get = (id: string) => {
+    const e = out.get(Number(id)) ?? { best: null, worst: null, takeProfit: null };
+    out.set(Number(id), e);
+    return e;
+  };
+  for (const r of best) get(r.id).best = toExitSnapshot(r);
+  for (const r of worst) get(r.id).worst = toExitSnapshot(r);
+  for (const r of tp) get(r.id).takeProfit = toExitSnapshot(r);
   return out;
 }
 
@@ -849,7 +894,7 @@ export async function buildLedger(opts: { exits?: boolean } = {}): Promise<Ledge
     getSettings(),
     loadMarks(asOf),
     // Selling early is shown only where it is read (Calls, a call's page, the ledger export).
-    opts.exits ? loadExitExtremes(asOf) : Promise.resolve(new Map<number, ExitExtremes>()),
+    opts.exits ? loadExitExtremes(asOf) : Promise.resolve(null),
   ]);
   return computeLedger(calls, resolutions, settings.book, asOf, marks, exits);
 }

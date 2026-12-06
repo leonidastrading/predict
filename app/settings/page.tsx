@@ -386,10 +386,14 @@ export default async function SettingsPage() {
             Online sentiment: logged only (Stocktwits, for BTC, ETH and SOL). No rule turns it into calls yet.
           </li>
           <li>
-            Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days
-            are drawn by a fixed hash. Three no-skill desks call each one at the market&apos;s own price: the likelier
-            side, a side picked by hash, and the side against any long shot priced at {(BASE_RULES.longShotAt * 100).toFixed(0)}{" "}
-            cents or less. They are scored but never take a place in the paper book.
+            Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days,
+            with a bid and an ask logged in the last {BASE_RULES.twoSidedWithinHours} hours, are drawn by a fixed hash.
+            Three no-skill desks call each one at the market&apos;s own price: the likelier side, a side picked by hash
+            (only on markets priced between {(BASE_RULES.randomBand[0] * 100).toFixed(0)} and{" "}
+            {(BASE_RULES.randomBand[1] * 100).toFixed(0)} cents), and the side against any long shot priced at{" "}
+            {(BASE_RULES.longShotAt * 100).toFixed(0)} cents or less. No baseline call is made when its paper fill would
+            average more than {(BASE_RULES.maxSlippage * 100).toFixed(0)} cents above the best price shown. They are
+            scored but never take a place in the paper book.
           </li>
           <li>
             Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is
@@ -402,6 +406,11 @@ export default async function SettingsPage() {
             {MEASURE_RULES.luckTest.tries.toLocaleString("en-US")}{" "}
             tries of random sides on the same calls, where {MEASURE_RULES.luckTest.groups}, with a verdict only from{" "}
             {MEASURE_RULES.luckTest.minGroups} separate events up).
+          </li>
+          <li>
+            Taking profit at {(MEASURE_RULES.takeProfit.at * 100).toFixed(0)} cents, a comparison only:{" "}
+            {MEASURE_RULES.takeProfit.rule}; {MEASURE_RULES.takeProfit.onlyBelow}. It is compared{" "}
+            {MEASURE_RULES.takeProfit.compare}, and is {MEASURE_RULES.takeProfit.use}.
           </li>
         </ul>
         {blockers.length > 0 && <p style={{ marginBottom: 0 }}>Before the rules can be frozen: {blockers.join(" ")}</p>}

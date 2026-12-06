@@ -24,7 +24,7 @@ function luckText(d: DeskLine): string {
 }
 
 export default async function ScoreboardPage() {
-  const l = await buildLedger();
+  const l = await buildLedger({ exits: true });
   const blockers = freezeBlockers();
   const rows: TradeRow[] = [...l.positions]
     .sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime())
@@ -270,11 +270,61 @@ export default async function ScoreboardPage() {
         comparing desks with each other and with the baselines. &quot;In the paper book&quot; is the same desk under the
         book settings below.
       </p>
+      <h2>Taking profit at {(MEASURE_RULES.takeProfit.at * 100).toFixed(0)}¢ against holding</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Desk</th>
+              <th className="num">Calls with a result</th>
+              <th className="num">Reached {(MEASURE_RULES.takeProfit.at * 100).toFixed(0)}¢ and sold</th>
+              <th className="num">Taking profit</th>
+              <th className="num">Holding to the result</th>
+              <th className="num">Difference</th>
+              <th className="num">Sold, result not in yet</th>
+            </tr>
+          </thead>
+          <tbody>
+            {l.desks.filter((d) => d.takeProfit && (d.takeProfit.calls > 0 || d.takeProfit.soldWaiting > 0)).length === 0 && (
+              <tr>
+                <td colSpan={7} className="muted">
+                  No calls with a result that the rule applies to yet.
+                </td>
+              </tr>
+            )}
+            {l.desks
+              .filter((d) => d.takeProfit && (d.takeProfit.calls > 0 || d.takeProfit.soldWaiting > 0))
+              .map((d) => {
+                const t = d.takeProfit!;
+                const diff = Math.round((t.pnl - t.holdPnl) * 100) / 100;
+                return (
+                  <tr key={d.desk}>
+                    <td>{deskLabel(d.desk)}</td>
+                    <td className="num">{t.calls}</td>
+                    <td className="num">{t.triggered}</td>
+                    <td className="num">{t.calls ? usd(t.pnl) : "none yet"}</td>
+                    <td className="num">{t.calls ? usd(t.holdPnl) : "none yet"}</td>
+                    <td className={`num ${diff > 0 ? "up" : diff < 0 ? "down" : ""}`}>{t.calls ? `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${usd(Math.abs(diff))}` : ""}</td>
+                    <td className="num">{t.soldWaiting}</td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        A rule set in advance, compared after the fact: {MEASURE_RULES.takeProfit.rule}. It counts only calls bought
+        below {(MEASURE_RULES.takeProfit.at * 100).toFixed(0)}¢ (not the cross-venue spread desk, whose two legs are one
+        locked pair), each at its logged fill, after fees. A call that never reached{" "}
+        {(MEASURE_RULES.takeProfit.at * 100).toFixed(0)}¢ counts the same both ways. It never changes a call, a score or
+        the paper book.
+      </p>
       {l.desks.some((d) => d.baseline) && (
         <p className="muted small">
           The baselines have no view. Each takes the market&apos;s own price as its probability, so its scores equal the
           market&apos;s by design. They differ only in the side they buy: the likelier side, a side picked by a fixed
-          hash, or the side against a long shot. Their profit or loss shows what trading with no skill costs after the
+          hash, or the side against a long shot. The random pick only calls markets priced between 35¢ and 65¢, and none of them
+          calls when its fill would average more than 2¢ above the best price shown. Their profit or loss shows what trading with no skill costs after the
           spread and fees. A desk is worth something only if it does better than these.
         </p>
       )}

@@ -7,7 +7,7 @@ import { BookCurveChart } from "@/components/BookCurveChart";
 import { pct } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
-import { ExitCell, signedUsd } from "@/components/ExitCell";
+import { ExitCell, TakeProfitNote, signedUsd } from "@/components/ExitCell";
 
 export const dynamic = "force-dynamic";
 
@@ -177,7 +177,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                     ) : !c.fillPossible ? (
                       <span className="muted small">no fill</span>
                     ) : (
-                      <ExitCell best={c.bestExit} worst={c.worstExit} closeTime={c.currentCloseTime} />
+                      <>
+                        <ExitCell best={c.bestExit} worst={c.worstExit} closeTime={c.currentCloseTime} />
+                        <TakeProfitNote tp={c.takeProfit} applies={c.takeProfitApplies} />
+                      </>
                     )}
                   </td>
                   <td className="small nowrap">

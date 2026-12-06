@@ -208,7 +208,10 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   - `base.market`, `base.longshot`, `base.random`: the baselines
     (`src/desks/base`). They take the market's own price as their probability
     and differ only in the side they buy. They are scored but never take a
-    place in the paper book.
+    place in the paper book. Since Dec 6, 2026 (owner's decision): they sample
+    only markets with a bid and an ask logged in the last 3 hours, the random
+    pick calls only markets priced 35-65¢, and no baseline call is made when
+    its fill would average more than 2¢ above the best price shown.
 - `src/lib/calls.ts` is the only place a call is written. It refuses a price
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.
@@ -231,6 +234,13 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   its highest, lowest and last bid. Markets with a call stay on the watch list
   (order books every few minutes) until they close. The paper book still holds
   every call to its result.
+- Taking profit at 89¢, a rule set in advance and compared after the fact
+  (Scoreboard, Calls, each call's page; `ledger` and `scoreboard` exports): at
+  the first price logged after the call where our side's best bid is 89¢ or
+  more, sell the whole fill into the bids shown after the selling fee, holding
+  whatever they could not take to the result. Only for first calls bought
+  below 89¢, not the cross-venue spread desk. Compared with holding the same
+  calls to their result; it never changes a call, a score or the paper book.
 - The paper book's settings (Settings page): dollars a position, new positions
   a day, desks, categories, Michigan study markets, starting paper cash (a
   position the book cannot pay for is skipped; money comes back only when a

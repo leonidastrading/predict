@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { kalshiFeeTerms, orderFee, polyusFeeTerms } from "@/rules/fees";
 import { bidsFor, paperSell } from "@/rules/fill";
-import { exitDays, exitValue, sideBid, type ExitCall } from "@/rules/measures";
+import { exitDays, exitValue, sideBid, takeProfitApplies, takeProfitResult, type ExitCall } from "@/rules/measures";
 
 const K = kalshiFeeTerms({ feeType: "quadratic", multiplier: 1 });
 const P = polyusFeeTerms(0.11);
@@ -53,5 +53,33 @@ describe("what selling early would have made", () => {
       ["2026-12-02", 0.9, 0.5, 0.7, 3],
       ["2026-12-03", 0.1, 0.1, 0.1, 1],
     ]);
+  });
+});
+
+describe("taking profit at 89 cents, against holding", () => {
+  const call: ExitCall = { side: "yes", fillContracts: 100, fillCost: 40, fillFee: 1, feeTerms: P, entryPrice: 0.4 };
+  const snap = (bid: number, depth: [number, number][]) => ({
+    readAt: new Date("2026-12-03T15:00:00Z"), yesBid: bid, yesAsk: bid + 0.01, yesBids: depth, yesAsks: [[bid + 0.01, 100]] as [number, number][],
+  });
+
+  it("applies only to fills bought below 89 cents", () => {
+    expect(takeProfitApplies(call)).toBe(true);
+    expect(takeProfitApplies({ ...call, entryPrice: 0.89 })).toBe(false);
+    expect(takeProfitApplies({ ...call, fillContracts: 0 })).toBe(false);
+  });
+
+  it("sells the whole fill at the first price at 89 cents or more", () => {
+    const tp = takeProfitResult(call, snap(0.9, [[0.9, 100]]), 0)!; // the market later settled against us
+    expect(tp.held).toBe(0);
+    expect(tp.pnl).toBeCloseTo(90 - orderFee(P, [{ price: 0.9, qty: 100 }]).total - 41, 2);
+    expect(takeProfitResult(call, null, 0)).toBeNull();
+  });
+
+  it("holds what the bids shown could not take to the result", () => {
+    const tp = takeProfitResult(call, snap(0.9, [[0.9, 30]]), 1)!;
+    expect(tp.held).toBe(70);
+    const sold = 27 - orderFee(P, [{ price: 0.9, qty: 30 }]).total - 41 * 0.3;
+    expect(tp.pnl).toBeCloseTo(sold + 70 - 41 * 0.7, 2);
+    expect(takeProfitResult(call, snap(0.9, [[0.9, 30]]), null)!.pnl).toBeNull(); // no result yet for what was held
   });
 });

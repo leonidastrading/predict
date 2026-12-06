@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { addCallNote, loadNotes } from "@/lib/calls";
 import { statusOf } from "@/lib/callStatus";
 import { buildLedger, loadExitSnapshots } from "@/lib/ledger";
-import { ExitCell, partialNote, signedUsd } from "@/components/ExitCell";
+import { ExitCell, TakeProfitNote, partialNote, signedUsd } from "@/components/ExitCell";
 import { exitDays, type ExitValue } from "@/rules/measures";
 import { pct, usd } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
@@ -149,6 +149,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
       ) : (
         <>
           <ExitCell best={c.bestExit} worst={c.worstExit} closeTime={c.currentCloseTime} />
+          <TakeProfitNote tp={c.takeProfit} applies={c.takeProfitApplies} />
           {days.length > 0 && (
             <div className="table-wrap" style={{ marginTop: 8 }}>
               <table>
