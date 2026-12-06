@@ -5,6 +5,7 @@
 //          -> { data: { chiLaborMarketIndicatorsJson: <url>, tableCsv: <url>, ... } }
 //   Data:  chi-labor-market-indicators.json: { transmissionDt, series: [{ source_id, observations: [[day, value], ...] }] }
 //          table.csv: one line per period with the report type, estimate month and forecast
+//          (fields in double quotes since 2026-12-06, with a new "Reference Week Ending" column)
 // The release comes twice a month ahead of the jobs report: "advance", then
 // "final" a day or so before the report. It gives the forecast of the
 // unemployment rate as percentiles (16, 25, 50, 75, 84).
@@ -88,10 +89,36 @@ export function parseCflmi(json: unknown): UnrateForecast {
   throw new Error("Chicago Fed labor file: no reference week has a complete forecast");
 }
 
+/**
+ * One CSV line into fields: a field may be wrapped in double quotes (with ""
+ * for a quote inside), as table.csv has done since 2026-12-06.
+ */
+export function csvFields(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 /** The "Latest Release" line of table.csv: report type, estimate month and the forecast. */
 export function parseCflmiTable(csv: string): { release: "advance" | "final"; month: string; forecast: number } {
   const lines = csv.split(/\r?\n/).filter((l) => l.trim());
-  const head = (lines[0] ?? "").split(",").map((h) => h.trim());
+  const head = csvFields(lines[0] ?? "");
   const col = (name: string) => {
     const i = head.indexOf(name);
     if (i < 0) throw new Error(`Chicago Fed estimate table: column "${name}" is missing`);
@@ -102,7 +129,7 @@ export function parseCflmiTable(csv: string): { release: "advance" | "final"; mo
   const period = col("Period Type");
   const forecast = col("Real-Time Unemployment Rate Forecast");
   for (const line of lines.slice(1)) {
-    const c = line.split(",").map((x) => x.trim());
+    const c = csvFields(line);
     if (c[period] !== "Latest Release") continue;
     const rel = c[type]?.toLowerCase();
     const value = Number(c[forecast]);

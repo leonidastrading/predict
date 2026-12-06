@@ -17,7 +17,7 @@ const { etDay } = await import("@/lib/time");
 const { kalshiFeeTerms, polyusFeeTerms } = await import("@/rules/fees");
 const { rulesManifest } = await import("@/rules/version");
 const { addDays, daysBetween, errorSample, liveNowcasts, parseNowcastFile } = await import("@/sources/clevelandfed");
-const { crossCheck, parseCflmi, parseCflmiTable } = await import("@/sources/chicagofed");
+const { crossCheck, csvFields, parseCflmi, parseCflmiTable } = await import("@/sources/chicagofed");
 const { parseGdpNowFeed } = await import("@/sources/gdpnow");
 const { cdfFromPercentiles, gdpNowRmse, normalCdf, probFromError, probFromPercentiles, probFromTrackRecord } = await import("@/desks/data/model");
 const { DATA_RULES } = await import("@/desks/data/rules");
@@ -123,6 +123,11 @@ describe("Chicago Fed and Atlanta Fed", () => {
     expect(() => crossCheck(f, { ...t, forecast: 4.3 })).toThrow(/disagree/);
     expect(() => parseCflmi({ series: [] })).toThrow(/forecast series is missing/);
     expect(() => parseCflmiTable("a,b\n1,2")).toThrow(/column/);
+  });
+
+  it("reads the estimate table with its fields in double quotes (as published from 2026-12-06)", () => {
+    expect(parseCflmiTable(fixture("chicagofed-cflmi-table-quoted.csv"))).toEqual({ release: "final", month: "2026-11", forecast: 4.11 });
+    expect(csvFields('"a ""b""",2026-11-07, "c,d" ')).toEqual(['a "b"', "2026-11-07", "c,d"]);
   });
 
   it("prefers the final forecast over the advance one for the same week", () => {
