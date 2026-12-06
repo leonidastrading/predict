@@ -236,6 +236,11 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   position the book cannot pay for is skipped; money comes back only when a
   position settles), the smallest edge to take, and the most positions open at
   once. Changing them re-runs the book from the same calls.
+- Paper book over time, at the top of the Calls page (`src/lib/equity.ts`):
+  settled positions after fees, plus open positions marked at our side's
+  midpoint in the last two-sided price logged by each moment (no exit fee).
+  The paper book only; the baselines are never in it. Display only: it changes
+  no call, score or result.
 - RSS feed at `/feed.xml`: each new call from our own desks (first calls,
   no repeats) and each call's result once published, newest first, 100 items.
   `?baselines=1` adds the comparison strategies, `?desk=news` keeps one desk,

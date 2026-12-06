@@ -566,3 +566,23 @@ describe("RSS feed of the calls", () => {
     expect(xml).not.toMatch(/<p>/); // the description's HTML is escaped
   });
 });
+
+describe("paper book curve from logged prices", () => {
+  it("marks an open position at the last two-sided price at or before each moment", async () => {
+    const { loadBookCurve } = await import("@/lib/equity");
+    await makeCall({ marketId: "curve-mkt", desk: "news" });
+    const l = await buildLedger();
+    const p = l.positions.find((x) => x.legs.some((g) => g.marketId === "curve-mkt"));
+    expect(p).toBeDefined();
+    const leg = p!.legs[0]!;
+    await saveSnapshots([
+      { ...bookSnap("polyus", "curve-mkt", new Date(p!.openedAt.getTime() + 3600_000)), yesBid: 0.7, yesAsk: 0.72 },
+      { ...bookSnap("polyus", "curve-mkt", new Date(p!.openedAt.getTime() + 2 * 3600_000)), yesBid: 0, yesAsk: 0.72 }, // one-sided: skipped
+    ]);
+    const pts = await loadBookCurve(l, new Date(p!.openedAt.getTime() + 3 * 3600_000));
+    const last = pts[pts.length - 1]!;
+    const side = leg.side === "yes" ? 0.71 : 0.29;
+    expect(last.open).toBeCloseTo(leg.contracts * side - leg.cost - leg.fee, 2);
+    expect(last.openPositions).toBe(1);
+  });
+});

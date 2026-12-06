@@ -2,6 +2,8 @@ import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { marketClosed, statusOf } from "@/lib/callStatus";
 import { buildLedger } from "@/lib/ledger";
+import { loadBookCurve } from "@/lib/equity";
+import { BookCurveChart } from "@/components/BookCurveChart";
 import { pct } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
@@ -22,6 +24,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   const show = one(sp.show) || "all";
   const ledger = await buildLedger({ exits: true });
   const now = new Date();
+  const curve = await loadBookCurve(ledger, now);
   const desks = [...new Set(ledger.calls.map((c) => c.desk))].sort();
   let rows = [...ledger.calls].reverse();
   if (desk) rows = rows.filter((c) => c.desk === desk);
@@ -51,6 +54,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
         Every call as it was logged. A call is never edited or deleted; corrections are added as separate notes. Until the
         rules are frozen, every call is a trial.
       </p>
+      <h2>Paper book over time</h2>
+      <BookCurveChart points={curve} />
       <form className="filters" method="get">
         <label>
           Desk
