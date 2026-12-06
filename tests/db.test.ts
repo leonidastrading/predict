@@ -295,12 +295,26 @@ describe("settings and watch list", () => {
     await pickWatchlist("polyus"); // re-picking one venue leaves the other alone
     expect(await watched()).toEqual(["kalshi|K-1", "polyus|p-1"]);
 
-    // A market pinned for a reason (later: a call or a gap pair) survives a re-pick
-    // even when it no longer qualifies; an automatic one does not.
-    await getPool().query("UPDATE markets SET watch_reason = 'call' WHERE market_id = 'p-1'");
+    // A market pinned for a reason (a gap pair) survives a re-pick even when it
+    // no longer qualifies; an automatic one does not.
+    await getPool().query("UPDATE markets SET watch_reason = 'pair' WHERE market_id = 'p-1'");
     await setSetting("watch", { ...DEFAULT_SETTINGS.watch, maxDaysToClose: 1 });
     await pickWatchlist();
     expect(await watched()).toEqual(["polyus|p-1"]);
+  });
+
+  it("keeps a market with a call on the list until it closes, even when it no longer qualifies", async () => {
+    await setSetting("watch", { ...DEFAULT_SETTINGS.watch, maxDaysToClose: 1 });
+    const later = new Date(Date.now() + 20 * 86400_000);
+    const made = await makeCall({ marketId: "called", madeAt: new Date(Date.now() - 60_000), readAt: new Date(Date.now() - 62_000) });
+    await getPool().query("UPDATE markets SET close_time = $1 WHERE market_id = $2", [later, made.marketId]);
+    const watched = async () =>
+      (await q<{ k: string }>("SELECT market_id || '|' || watch_reason AS k FROM markets WHERE watched ORDER BY 1")).map((x) => x.k);
+    await pickWatchlist();
+    expect(await watched()).toEqual(["called|call"]);
+    await getPool().query("UPDATE markets SET close_time = now() - interval '1 minute' WHERE market_id = $1", [made.marketId]);
+    await pickWatchlist();
+    expect(await watched()).toEqual([]);
   });
 });
 
@@ -499,5 +513,35 @@ describe("migrations on a live database", () => {
     // No advisory lock is left behind on any connection.
     const locks = await getPool().query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory'");
     expect(locks.rows).toHaveLength(0);
+  });
+});
+
+describe("selling early, after the fact", () => {
+  it("finds the best and worst logged moment to sell between the call and the close, and nothing outside it", async () => {
+    const made = await makeCall({ marketId: "exit-mkt" }); // YES bought at 15:00 UTC Dec 1
+    await getPool().query("UPDATE markets SET close_time = '2026-12-05T00:00:00Z' WHERE market_id = 'exit-mkt'");
+    const book = (at: string, bid: number, qty = 500) => ({
+      ...bookSnap("polyus", "exit-mkt", new Date(at)),
+      yesBid: bid, yesAsk: bid + 0.02, yesBids: [[bid, qty]] as [number, number][], yesAsks: [[bid + 0.02, qty]] as [number, number][],
+    });
+    await saveSnapshots([
+      book("2026-12-01T14:00:00Z", 0.97), // before the call: never counted
+      book("2026-12-02T18:00:00Z", 0.9),
+      book("2026-12-03T18:00:00Z", 0.2),
+      book("2026-12-04T18:00:00Z", 0.55, 10), // thin: only 10 could be sold
+      book("2026-12-06T18:00:00Z", 0.99), // after the close: never counted
+    ]);
+    const c = (await buildLedger({ exits: true })).calls.find((x) => x.id === made.ids[0])!;
+    expect(c.bestExit).toMatchObject({ bid: 0.9, sold: made.fill.contracts, depthKnown: true });
+    expect(c.bestExit!.at.toISOString()).toBe("2026-12-02T18:00:00.000Z");
+    expect(c.bestExit!.pnl).toBeGreaterThan(0);
+    expect(c.worstExit).toMatchObject({ bid: 0.2 });
+    expect(c.worstExit!.pnl).toBeLessThan(0);
+
+    const { loadExitSnapshots } = await import("@/lib/ledger");
+    const { exitDays } = await import("@/rules/measures");
+    const days = exitDays(c, await loadExitSnapshots(c.id));
+    expect(days.map((d) => d.day)).toEqual(["2026-12-02", "2026-12-03", "2026-12-04"]);
+    expect(days[2]!.high).toMatchObject({ bid: 0.55, sold: 10 });
   });
 });

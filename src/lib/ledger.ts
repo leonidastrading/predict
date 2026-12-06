@@ -1,4 +1,7 @@
 import { q } from "@/lib/db";
+import { num } from "@/lib/num";
+import { logLine } from "@/lib/log";
+import type { Level } from "@/venues/types";
 import { loadCalls, type CallRow } from "@/lib/calls";
 import { getSettings, type BookSettings } from "@/lib/settings";
 import { etDay } from "@/lib/time";
@@ -10,12 +13,15 @@ import {
   calibrationBins,
   closingLineValue,
   entryPrice,
+  exitValue,
   groupKeys,
   linkGroups,
   luckTest,
   sideMid,
   sideWon,
   type CalBin,
+  type ExitSnapshot,
+  type ExitValue,
   type LuckCall,
   type LuckResult,
 } from "@/rules/measures";
@@ -93,6 +99,19 @@ export interface LedgerCall extends CallRow {
   nowAt: Date | null;
   /** nowPrice minus what our side cost on the call, dollars per contract, before fees. */
   pnlPerContract: number | null;
+  /**
+   * Selling the whole fill early, after the fact (never an input to a call, its
+   * score or the book): at the highest and the lowest bid for our side logged
+   * after the call and before the close. Null with no fill or no such price.
+   */
+  bestExit: ExitValue | null;
+  worstExit: ExitValue | null;
+}
+
+/** For one call: the logged prices with the highest and the lowest bid for our side, after the call and before the close. */
+export interface ExitExtremes {
+  best: ExitSnapshot | null;
+  worst: ExitSnapshot | null;
 }
 
 export interface PositionLeg {
@@ -259,6 +278,7 @@ export function computeLedger(
   book: BookSettings,
   asOf: Date = new Date(),
   marks: Map<string, MarketMarks> = new Map(),
+  exits: Map<number, ExitExtremes> = new Map(),
 ): Ledger {
   const ordered = [...calls].sort((a, b) => a.madeAt.getTime() - b.madeAt.getTime() || a.id - b.id);
   const repeatCount = new Map<number, number>();
@@ -317,6 +337,12 @@ export function computeLedger(
     }
     const pnlPerContract = nowPrice !== null && entry !== null ? round6(nowPrice - entry) : null;
 
+    // Selling early: a yardstick read after the fact.
+    const ex = c.repeatOf === null && c.fillPossible ? exits.get(c.id) : undefined;
+    const exitCall = { side: c.side, fillContracts: c.fillContracts, fillCost: c.fillCost, fillFee: c.fillFee, feeTerms: c.feeTerms, entryPrice: entry };
+    const bestExit = ex?.best ? exitValue(exitCall, ex.best) : null;
+    const worstExit = ex?.worst ? exitValue(exitCall, ex.worst) : null;
+
     return {
       ...c,
       resolution,
@@ -338,6 +364,8 @@ export function computeLedger(
       nowBasis,
       nowAt,
       pnlPerContract,
+      bestExit,
+      worstExit,
     };
   });
 
@@ -707,6 +735,81 @@ export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, Ma
   return out;
 }
 
+/**
+ * The end of each call's window for selling early: the earliest of the
+ * market's close time (as for the closing line), its first published result and `asOf`.
+ */
+const EXIT_WINDOW = `
+  SELECT c.id, c.venue, c.market_id, c.side, c.made_at,
+    LEAST(COALESCE(m.close_time, 'infinity'::timestamptz), COALESCE(r.first_seen, 'infinity'::timestamptz), $1::timestamptz) AS end_at
+  FROM calls c
+  LEFT JOIN markets m ON m.venue = c.venue AND m.market_id = c.market_id
+  LEFT JOIN LATERAL (
+    SELECT min(seen_at) AS first_seen FROM resolutions r WHERE r.venue = c.venue AND r.market_id = c.market_id
+  ) r ON true
+  WHERE c.repeat_of IS NULL AND c.fill_possible`;
+
+/** Our side's bid in a snapshot row, as SQL (null when there is none). */
+const SIDE_BID_SQL = `(CASE WHEN w.side = 'yes' THEN s.yes_bid ELSE 1 - s.yes_ask END)`;
+
+interface ExitRow {
+  id: string;
+  read_at: Date | null;
+  yes_bid: string | null;
+  yes_ask: string | null;
+  yes_bids: Level[] | null;
+  yes_asks: Level[] | null;
+}
+
+const toExitSnapshot = (r: ExitRow): ExitSnapshot | null =>
+  r.read_at
+    ? { readAt: new Date(r.read_at), yesBid: num(r.yes_bid), yesAsk: num(r.yes_ask), yesBids: r.yes_bids, yesAsks: r.yes_asks }
+    : null;
+
+/** For every first call with a fill: its best and worst logged moment to sell, after the call and before the close. */
+export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<number, ExitExtremes>> {
+  const pick = (order: "DESC" | "ASC") =>
+    q<ExitRow>(
+      `WITH w AS (${EXIT_WINDOW})
+       SELECT w.id, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+       FROM w
+       LEFT JOIN LATERAL (
+         SELECT s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+         FROM price_snapshots s
+         WHERE s.venue = w.venue AND s.market_id = w.market_id
+           AND s.read_at > w.made_at AND s.read_at <= w.end_at
+           AND ${SIDE_BID_SQL} > 0 AND ${SIDE_BID_SQL} < 1
+         ORDER BY ${SIDE_BID_SQL} ${order}, s.read_at ASC
+         LIMIT 1
+       ) s ON true`,
+      [asOf],
+    );
+  const t0 = Date.now();
+  const [best, worst] = await Promise.all([pick("DESC"), pick("ASC")]);
+  logLine({ exitLoader: { calls: best.length, ms: Date.now() - t0 } });
+  const out = new Map<number, ExitExtremes>();
+  for (const r of best) out.set(Number(r.id), { best: toExitSnapshot(r), worst: null });
+  for (const r of worst) {
+    const e = out.get(Number(r.id)) ?? { best: null, worst: null };
+    e.worst = toExitSnapshot(r);
+    out.set(Number(r.id), e);
+  }
+  return out;
+}
+
+/** Every logged price for one call's market after the call and before the close, oldest first (for the call's own page). */
+export async function loadExitSnapshots(callId: number, asOf: Date = new Date()): Promise<ExitSnapshot[]> {
+  const rows = await q<ExitRow>(
+    `WITH w AS (${EXIT_WINDOW} AND c.id = $2)
+     SELECT w.id, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+     FROM w JOIN price_snapshots s ON s.venue = w.venue AND s.market_id = w.market_id
+       AND s.read_at > w.made_at AND s.read_at <= w.end_at
+     ORDER BY s.read_at ASC`,
+    [asOf, callId],
+  );
+  return rows.map(toExitSnapshot).filter((x): x is ExitSnapshot => x !== null);
+}
+
 /** The latest published result for each market that has a call. */
 export async function loadResolutionsForCalls(): Promise<Map<string, ResolutionInfo>> {
   const rows = await q<{
@@ -738,13 +841,15 @@ export async function loadResolutionsForCalls(): Promise<Map<string, ResolutionI
 }
 
 /** The one entry point for pages and exports. */
-export async function buildLedger(): Promise<Ledger> {
+export async function buildLedger(opts: { exits?: boolean } = {}): Promise<Ledger> {
   const asOf = new Date();
-  const [calls, resolutions, settings, marks] = await Promise.all([
+  const [calls, resolutions, settings, marks, exits] = await Promise.all([
     loadCalls(),
     loadResolutionsForCalls(),
     getSettings(),
     loadMarks(asOf),
+    // Selling early is shown only where it is read (Calls, a call's page, the ledger export).
+    opts.exits ? loadExitExtremes(asOf) : Promise.resolve(new Map<number, ExitExtremes>()),
   ]);
-  return computeLedger(calls, resolutions, settings.book, asOf, marks);
+  return computeLedger(calls, resolutions, settings.book, asOf, marks, exits);
 }

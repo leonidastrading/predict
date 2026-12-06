@@ -152,6 +152,56 @@ export function paperBuy(side: Side, book: BookView, terms: FeeTerms, req: BuyRe
 }
 
 /**
+ * The bids a seller of `side` faces, best (highest) first. A NO bid at p is
+ * the same resting interest as a YES ask at 1 - p.
+ */
+export function bidsFor(side: Side, book: BookView): Level[] {
+  const raw: Level[] = side === "yes" ? book.yesBids : book.yesAsks.map(([p, q]) => [r4(1 - p), q] as Level);
+  return raw.filter(([p, q]) => p > 0 && p < 1 && q > 0).sort((a, b) => b[0] - a[0]);
+}
+
+export interface PaperSale {
+  /** Contracts we wanted to sell. */
+  wanted: number;
+  /** Contracts the bids shown could take. */
+  sold: number;
+  /** Average price received per contract, or null when nothing could be sold. */
+  avgPrice: number | null;
+  /** Dollars received before the fee. */
+  proceeds: number;
+  /** The venue's fee for the sale, dollars (worked out with the same formula as a buy). */
+  fee: number;
+  parts: FillPart[];
+}
+
+/**
+ * Sell `contracts` of `side` on paper into one snapshot's bids, best first,
+ * never for more than the depth shown. Used only after the fact, to show what
+ * selling early would have brought; it never makes or changes a call.
+ */
+export function paperSell(side: Side, book: BookView, terms: FeeTerms, contracts: number): PaperSale {
+  const parts: FillPart[] = [];
+  let sold = 0;
+  let proceeds = 0;
+  for (const [price, shown] of bidsFor(side, book)) {
+    const take = Math.min(floorQty(shown), contracts - sold);
+    if (take <= 0) break;
+    parts.push({ price, qty: take });
+    sold += take;
+    proceeds += price * take;
+  }
+  const fee = sold > 0 && terms.usable && terms.theta !== null ? orderFee(terms, parts).total : 0;
+  return {
+    wanted: contracts,
+    sold,
+    avgPrice: sold > 0 ? r4(proceeds / sold) : null,
+    proceeds: Math.round(proceeds * 1e6) / 1e6,
+    fee,
+    parts,
+  };
+}
+
+/**
  * The highest price worth paying for `side` given our probability that the
  * side wins and the smallest edge we accept per contract after the fee.
  * Scans in one-tenth-of-a-cent steps; returns null when no price qualifies.

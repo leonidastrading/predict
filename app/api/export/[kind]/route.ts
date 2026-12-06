@@ -27,6 +27,8 @@ const LEDGER_COLS = [
   "reference_fill_pnl", "edge_after_fees", "trial", "rules_version", "hit", "entry_price", "closing_yes_mid",
   "closing_read_at", "closing_line_value", "no_closing_line_because", "latest_yes_mid", "latest_read_at",
   "move_since_call", "luck_group",
+  "best_exit_at", "best_exit_bid", "best_exit_contracts_sellable", "best_exit_depth_shown", "best_exit_pnl",
+  "worst_exit_at", "worst_exit_bid", "worst_exit_contracts_sellable", "worst_exit_depth_shown", "worst_exit_pnl",
 ];
 const SCOREBOARD_COLS = [
   "desk", "baseline", "calls", "repeats", "scored", "waiting", "not_scored", "brier_ours", "brier_market",
@@ -102,7 +104,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
   }
 
   if (kind === "calls" || kind === "ledger" || kind === "book" || kind === "scoreboard" || kind === "calibration") {
-    const l = await buildLedger();
+    const l = await buildLedger({ exits: kind === "ledger" });
 
     if (kind === "calls") {
       // The call exactly as logged, plus any notes (kept apart from the call).
@@ -142,6 +144,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
         closing_yes_mid: c.closeYesMid ?? "", closing_read_at: c.closeReadAt ?? "", closing_line_value: c.clv ?? "",
         no_closing_line_because: c.clvReason, latest_yes_mid: c.latestYesMid ?? "", latest_read_at: c.latestReadAt ?? "",
         move_since_call: c.moveSoFar ?? "", luck_group: c.luckGroup,
+        best_exit_at: c.bestExit?.at ?? null, best_exit_bid: c.bestExit?.bid ?? null,
+        best_exit_contracts_sellable: c.bestExit?.sold ?? null, best_exit_depth_shown: c.bestExit?.depthKnown ?? null,
+        best_exit_pnl: c.bestExit?.pnl ?? null,
+        worst_exit_at: c.worstExit?.at ?? null, worst_exit_bid: c.worstExit?.bid ?? null,
+        worst_exit_contracts_sellable: c.worstExit?.sold ?? null, worst_exit_depth_shown: c.worstExit?.depthKnown ?? null,
+        worst_exit_pnl: c.worstExit?.pnl ?? null,
       }));
       return csvResponse(`ledger-${day}.csv`, toCsv(LEDGER_COLS, rows));
     }

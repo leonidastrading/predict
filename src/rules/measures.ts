@@ -8,7 +8,11 @@
 // as a yardstick after the fact: it never changes a call, its probability or
 // its score.
 
-import type { Side } from "@/rules/fill";
+import type { FeeTerms } from "@/rules/fees";
+import { orderFee } from "@/rules/fees";
+import { paperSell, type Side } from "@/rules/fill";
+import { etDay } from "@/lib/time";
+import type { Level } from "@/venues/types";
 
 export const MEASURE_RULES = {
   hitRate: "share of scored calls whose side won",
@@ -27,6 +31,12 @@ export const MEASURE_RULES = {
     minGroups: 8,
     unlikelyBelow: 0.05,
     groups: "calls that rise and fall together share one coin: calls on the same release (data desks), station and day (weather) or event are one group, and so are calls linked through any of these",
+  },
+  earlyExit: {
+    what: "for a call with a paper fill, what selling the whole fill would have brought at each price this tool logged after the call and before the market closed: the fill sold into our side's bids shown, best first, after the buying and the selling fee",
+    best: "the logged moment with the highest bid for our side (the earliest one on a tie); worst: the lowest",
+    noDepth: "a price read from a venue's market list shows no depth: the whole fill is counted as sold at the best bid",
+    use: "a yardstick known only afterwards: it never changes a call, its score or the paper book, which holds every call to its result",
   },
 } as const;
 
@@ -225,4 +235,107 @@ export function linkGroups(items: { id: number; keys: string[] }[]): Map<number,
     label.set(r, sorted.find((k) => k.startsWith("release ")) ?? sorted.find((k) => k.startsWith("station ")) ?? sorted[0]!);
   }
   return new Map(items.map((it) => [it.id, label.get(find(it.keys[0]!))!]));
+}
+
+// ---------- selling early (after the fact) ----------
+
+/** One logged price, as the early-exit measure reads it. */
+export interface ExitSnapshot {
+  readAt: Date;
+  yesBid: number | null;
+  yesAsk: number | null;
+  /** Depth, best first; null or empty when the read showed none (a market-list price). */
+  yesBids: Level[] | null;
+  yesAsks: Level[] | null;
+}
+
+export interface ExitCall {
+  side: Side;
+  fillContracts: number;
+  fillCost: number;
+  fillFee: number;
+  feeTerms: FeeTerms;
+  entryPrice: number | null;
+}
+
+export interface ExitValue {
+  at: Date;
+  /** Our side's best bid then. */
+  bid: number;
+  /** The best bid minus what we paid, per contract, before fees. */
+  perContract: number;
+  /** Contracts the bids shown could take. */
+  sold: number;
+  wanted: number;
+  /** False when the price showed no depth (the whole fill is counted at the best bid). */
+  depthKnown: boolean;
+  /** Dollars made or lost on the contracts that could be sold, after the buying and selling fees. */
+  pnl: number;
+}
+
+/** Our side's best bid in a logged price, or null when there is none to sell into. */
+export function sideBid(side: Side, s: { yesBid: number | null; yesAsk: number | null }): number | null {
+  const b = side === "yes" ? s.yesBid : s.yesAsk === null ? null : r4(1 - s.yesAsk);
+  return b !== null && b > 0 && b < 1 ? b : null;
+}
+
+/** What selling the whole fill into one logged price would have made or lost. Null when nothing could be sold. */
+export function exitValue(c: ExitCall, s: ExitSnapshot): ExitValue | null {
+  if (c.fillContracts <= 0 || c.entryPrice === null) return null;
+  const bid = sideBid(c.side, s);
+  if (bid === null) return null;
+  const depthKnown = (s.yesBids?.length ?? 0) > 0 || (s.yesAsks?.length ?? 0) > 0;
+  let sold: number;
+  let proceeds: number;
+  let fee: number;
+  if (depthKnown) {
+    const sale = paperSell(c.side, { yesBids: s.yesBids ?? [], yesAsks: s.yesAsks ?? [] }, c.feeTerms, c.fillContracts);
+    sold = sale.sold;
+    proceeds = sale.proceeds;
+    fee = sale.fee;
+  } else {
+    sold = c.fillContracts;
+    proceeds = bid * sold;
+    fee = c.feeTerms.usable && c.feeTerms.theta !== null ? orderFee(c.feeTerms, [{ price: bid, qty: sold }]).total : 0;
+  }
+  if (sold <= 0) return null;
+  const costShare = ((c.fillCost + c.fillFee) * sold) / c.fillContracts;
+  return {
+    at: s.readAt,
+    bid,
+    perContract: r4(bid - c.entryPrice),
+    sold,
+    wanted: c.fillContracts,
+    depthKnown,
+    pnl: Math.round((proceeds - fee - costShare) * 100) / 100,
+  };
+}
+
+export interface ExitDay {
+  /** The day in Eastern Time, YYYY-MM-DD. */
+  day: string;
+  high: ExitValue;
+  low: ExitValue;
+  last: ExitValue;
+  reads: number;
+}
+
+/** Day by day (Eastern Time): selling at the day's highest, lowest and last bid for our side. Snapshots in any order. */
+export function exitDays(c: ExitCall, snaps: ExitSnapshot[]): ExitDay[] {
+  const days = new Map<string, ExitDay>();
+  const sorted = [...snaps].sort((a, b) => a.readAt.getTime() - b.readAt.getTime());
+  for (const s of sorted) {
+    const v = exitValue(c, s);
+    if (!v) continue;
+    const d = etDay(s.readAt);
+    const cur = days.get(d);
+    if (!cur) days.set(d, { day: d, high: v, low: v, last: v, reads: 1 });
+    else {
+      if (v.bid > cur.high.bid) cur.high = v;
+      if (v.bid < cur.low.bid) cur.low = v;
+      cur.last = v;
+      cur.reads += 1;
+    }
+  }
+  return [...days.values()];
 }

@@ -223,6 +223,14 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   the logged prices and depth, where calls on one release, one station and
   day, or one event share a coin. Later prices only measure a call; they never
   change it.
+- Selling early, after the fact (Calls page and each call's page; the `ledger`
+  export): what selling the call's whole paper fill would have made or lost at
+  the best and the worst moment logged between the call and the close, sold
+  into our side's bids shown (best first) after the buying and selling fee,
+  with the time left then; a call's page also lists each day (Eastern Time):
+  its highest, lowest and last bid. Markets with a call stay on the watch list
+  (order books every few minutes) until they close. The paper book still holds
+  every call to its result.
 - The paper book's settings (Settings page): dollars a position, new positions
   a day, desks, categories, Michigan study markets, starting paper cash (a
   position the book cannot pay for is skipped; money comes back only when a

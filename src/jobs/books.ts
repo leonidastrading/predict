@@ -116,10 +116,19 @@ export async function pickWatchlist(venue?: Venue): Promise<{ watched: number }>
   const perVenue = Math.max(1, Math.floor(w.maxWatched / 2));
   const only = venue ?? null;
   return tx(async (c) => {
-    // Markets pinned for a reason (a call or gap pair, later steps) stay watched.
+    // Markets pinned for a reason (a gap pair) stay watched. Markets with a call
+    // are re-pinned below, so their prices keep being read until they close.
     await c.query(
       `UPDATE markets SET watched = false, watch_reason = NULL
-       WHERE watched AND watch_reason = 'auto' AND ($1::text IS NULL OR venue = $1::text)`,
+       WHERE watched AND watch_reason IN ('auto', 'call') AND ($1::text IS NULL OR venue = $1::text)`,
+      [only],
+    );
+    await c.query(
+      `UPDATE markets m SET watched = true, watch_reason = 'call'
+       WHERE NOT m.watched AND NOT m.resolved
+         AND ($1::text IS NULL OR m.venue = $1::text)
+         AND (m.close_time IS NULL OR m.close_time > now())
+         AND EXISTS (SELECT 1 FROM calls c WHERE c.venue = m.venue AND c.market_id = m.market_id)`,
       [only],
     );
     await c.query(

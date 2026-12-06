@@ -2,9 +2,10 @@ import { deskLabel } from "@/lib/desks";
 import Link from "next/link";
 import { marketClosed, statusOf } from "@/lib/callStatus";
 import { buildLedger } from "@/lib/ledger";
-import { pct, usd } from "@/lib/num";
+import { pct } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
+import { ExitCell, signedUsd } from "@/components/ExitCell";
 
 export const dynamic = "force-dynamic";
 
@@ -13,14 +14,13 @@ type SP = Record<string, string | string[] | undefined>;
 const NOW_LABEL = { settled: "settled", "at close": "at the close", latest: "latest price" } as const;
 const cents = (p: number) => `${(p * 100).toFixed(1)}¢`;
 const signedCents = (p: number) => `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.abs(p * 100).toFixed(1)}¢`;
-const signedUsd = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${usd(Math.abs(n))}`;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function CallsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const desk = one(sp.desk);
   const show = one(sp.show) || "all";
-  const ledger = await buildLedger();
+  const ledger = await buildLedger({ exits: true });
   const now = new Date();
   const desks = [...new Set(ledger.calls.map((c) => c.desk))].sort();
   let rows = [...ledger.calls].reverse();
@@ -94,6 +94,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
               <th className="num">Entry</th>
               <th className="num">Now</th>
               <th className="num">Up or down, a contract</th>
+              <th>If sold early (known only afterwards)</th>
               <th>Time left to the close</th>
               <th>Status</th>
             </tr>
@@ -101,7 +102,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={12} className="muted">
+                <td colSpan={13} className="muted">
                   No calls yet. The cross-venue spread desk writes calls once pairs are confirmed and a spread survives both
                   venues&apos; fees.
                 </td>
@@ -162,6 +163,15 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                       </div>
                     )}
                   </td>
+                  <td>
+                    {c.repeatOf !== null ? (
+                      <span className="muted small">see the first call</span>
+                    ) : !c.fillPossible ? (
+                      <span className="muted small">no fill</span>
+                    ) : (
+                      <ExitCell best={c.bestExit} worst={c.worstExit} closeTime={c.currentCloseTime} />
+                    )}
+                  </td>
                   <td className="small nowrap">
                     {c.currentCloseTime === null ? (
                       <span className="muted">not known</span>
@@ -189,7 +199,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
         side&apos;s price: what it paid out once settled, else the midpoint just before the close, else the latest
         midpoint. &quot;Up or down&quot; is the difference, per contract and before fees; for calls the paper book
         holds, it also shows the book&apos;s dollars after the entry fee (for an open holding, as if sold at the midpoint
-        now, before any exit fee). These are shown after the fact and are never used to make or score a call.
+        now, before any exit fee). &quot;If sold early&quot; sells the call&apos;s whole paper fill into our side&apos;s bids
+        at the best and the worst moment logged between the call and the close, after the buying and the selling fee; the
+        time left is to the close as listed now. These are shown after the fact and are never used to make or score a
+        call: the paper book holds every call to its result.
       </p>
     </>
   );

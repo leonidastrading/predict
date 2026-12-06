@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { addCallNote, loadNotes } from "@/lib/calls";
 import { statusOf } from "@/lib/callStatus";
-import { buildLedger } from "@/lib/ledger";
+import { buildLedger, loadExitSnapshots } from "@/lib/ledger";
+import { ExitCell, partialNote, signedUsd } from "@/components/ExitCell";
+import { exitDays, type ExitValue } from "@/rules/measures";
 import { pct, usd } from "@/lib/num";
-import { fmtET } from "@/lib/time";
+import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +29,15 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   const callId = Number(id);
   if (!Number.isInteger(callId)) notFound();
-  const ledger = await buildLedger();
+  const ledger = await buildLedger({ exits: true });
   const c = ledger.calls.find((x) => x.id === callId);
   if (!c) notFound();
+  const days = c.repeatOf === null && c.fillPossible
+    ? exitDays(
+        { side: c.side, fillContracts: c.fillContracts, fillCost: c.fillCost, fillFee: c.fillFee, feeTerms: c.feeTerms, entryPrice: c.entryPrice },
+        await loadExitSnapshots(c.id),
+      )
+    : [];
   const notes = await loadNotes(callId);
   const legs = c.groupId ? ledger.calls.filter((x) => x.groupId === c.groupId && x.id !== c.id) : [];
   const position = ledger.positions.find((p) => p.legs.some((l) => l.callId === c.id));
@@ -132,6 +140,54 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
         Fee terms used: {c.feeTerms.source}; coefficient {c.feeTerms.theta ?? "not known"} in coefficient x contracts x price
         x (1 - price).
       </p>
+
+      <h2>If sold early (known only afterwards)</h2>
+      {c.repeatOf !== null ? (
+        <div className="note muted">This call repeats call {c.repeatOf}; see that call.</div>
+      ) : !c.fillPossible ? (
+        <div className="note muted">No paper fill, so nothing to sell.</div>
+      ) : (
+        <>
+          <ExitCell best={c.bestExit} worst={c.worstExit} closeTime={c.currentCloseTime} />
+          {days.length > 0 && (
+            <div className="table-wrap" style={{ marginTop: 8 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Day (ET)</th>
+                    <th className="num">Highest bid</th>
+                    <th className="num">If sold then</th>
+                    <th className="num">Lowest bid</th>
+                    <th className="num">If sold then</th>
+                    <th className="num">Last bid</th>
+                    <th className="num">If sold then</th>
+                    <th>Time left at the day&apos;s high</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {days.map((d) => (
+                    <tr key={d.day}>
+                      <td className="nowrap">{d.day}</td>
+                      <ExitCols v={d.high} />
+                      <ExitCols v={d.low} />
+                      <ExitCols v={d.last} />
+                      <td className="small nowrap">{c.currentCloseTime ? (timeLeft(c.currentCloseTime, d.high.at) ?? "closed") : "not known"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="muted small">
+            What selling all {c.fillContracts.toLocaleString()} contracts would have made or lost at each price this tool
+            logged between the call and the close: sold into our side&apos;s bids shown, best first, after the buying and
+            the selling fee (the selling fee uses the same formula as the buying fee). A price read from a venue&apos;s
+            market list shows no depth, so the whole fill is counted at its best bid there. Prices are logged every few
+            minutes at most, so a brief spike between reads is missed. This is a yardstick known only afterwards: it never
+            changes the call, its score or the paper book, which holds every call to its result.
+          </p>
+        </>
+      )}
 
       <h2>Order book at that moment (YES side)</h2>
       <div className="table-wrap">
@@ -273,6 +329,19 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
         tradable in MI: {c.tradableInMi ? "yes" : "no"}
         {c.groupId ? ` · idea ${c.groupId}` : ""}
       </p>
+    </>
+  );
+}
+
+function ExitCols({ v }: { v: ExitValue }) {
+  const note = partialNote(v);
+  return (
+    <>
+      <td className="num">{pct(v.bid, 1)}</td>
+      <td className="num">
+        <span className={v.pnl > 0 ? "up" : v.pnl < 0 ? "down" : ""}>{signedUsd(v.pnl)}</span>
+        {note && <div className="muted small">{note}</div>}
+      </td>
     </>
   );
 }
