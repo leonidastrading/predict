@@ -24,7 +24,7 @@ const { DATA_RULES } = await import("@/desks/data/rules");
 const { monthsNamed, termsFor } = await import("@/desks/data/terms");
 const { clevelandForecasts, estimate, loadDataMarkets, periodLabel, readSources, scanData } = await import("@/desks/data/desk");
 const { chooseSide, setLiveReaderForTests, takeSide, writeSingleCall } = await import("@/desks/single");
-const { callBaselines, baselineUniverse, drawSample, fadeSide, inRandomBand, randomSide, tooMuchSlippage } = await import("@/desks/base/desk");
+const { callBaselines, callMatchedRandom, baselineUniverse, drawSample, fadeSide, inRandomBand, matchSources, matchWindow, pickMatch, randomSide, tooMuchSlippage } = await import("@/desks/base/desk");
 const { BASE_DESKS, BASE_RULES } = await import("@/desks/base/rules");
 const { baselinesJob } = await import("@/jobs/base");
 const { runJob } = await import("@/jobs/runner");
@@ -558,9 +558,9 @@ describe("the baselines", () => {
     expect(a).toHaveLength(BASE_RULES.sampleSize);
     expect(drawSample("2026-12-01", [...universe].reverse())).toEqual(a);
     expect(drawSample("2026-12-02", universe)).not.toEqual(a);
-    expect(randomSide("2026-12-01", universe[0]!)).toBe(randomSide("2026-12-01", universe[0]!));
+    expect(randomSide(7, universe[0]!)).toBe(randomSide(7, universe[0]!));
     // Over many markets the hash picks each side about half the time.
-    const yes = universe.filter((t) => randomSide("2026-12-01", t) === "yes").length;
+    const yes = universe.filter((t) => randomSide(7, t) === "yes").length;
     expect(yes).toBeGreaterThan(15);
     expect(yes).toBeLessThan(45);
     expect(fadeSide(0.1)).toBe("no");
@@ -571,6 +571,41 @@ describe("the baselines", () => {
     expect(tooMuchSlippage({ avgPrice: 0.52, parts: [{ price: 0.5 }] })).toBe(false);
     expect(tooMuchSlippage({ avgPrice: 0.525, parts: [{ price: 0.5 }] })).toBe(true);
     expect(tooMuchSlippage({ avgPrice: null, parts: [] })).toBe(false);
+    // The random pick's match: a fixed hash order, the same whatever order the candidates come in.
+    const m = pickMatch(7, universe);
+    expect(pickMatch(7, [...universe].reverse())).toEqual(m);
+    expect(pickMatch(7, universe, new Set([`${m!.venue}|${m!.marketId}`]))).not.toEqual(m);
+    expect(pickMatch(7, [])).toBeNull();
+    expect(matchWindow({ hoursToClose: 240 })).toEqual([120, 480]);
+    expect(matchWindow({ hoursToClose: 8 })[0]).toBe(BASE_RULES.minHoursToClose);
+  });
+
+  it("the random pick makes one call for each of our recent calls: same category, similar time to close, priced near even", async () => {
+    await seedWatched(4);
+    await saveCatalogue([mk(5, 40)], policy); // 40 days to close: outside half to twice our call's 10 days
+    await getPool().query("UPDATE markets SET watched = true WHERE market_id = 'base-mkt-05'");
+    await getPool().query("UPDATE markets SET category = 'crypto' WHERE market_id = 'base-mkt-03'"); // another category
+    const t0 = { venue: "polyus" as const, marketId: "base-mkt-00" };
+    await saveSnapshots([snap({ venue: "polyus", marketId: "base-mkt-05" }, 0.5, 0.52), { ...snap({ venue: "polyus", marketId: "base-mkt-02" }, 0.1, 0.12) }]); // 02 is now a long shot
+    const terms = polyusFeeTerms(0.11);
+    const own = takeSide("yes", 0.6, snap(t0, 0.5, 0.52), terms, 100);
+    if (!own.ok) throw new Error("no fill");
+    const ours = await writeSingleCall({ desk: "news", ourProbYes: 0.6, reasons: "test", sources: [] }, snap(t0, 0.5, 0.52), terms, own.choice);
+    const id = ours.ids[0]!;
+    const srcs = await matchSources();
+    expect(srcs).toHaveLength(1);
+    expect(srcs[0]!.hoursToClose).toBeCloseTo(240, 0);
+
+    liveAt(Object.fromEntries(["00", "01", "02", "03", "05"].map((i) => [`base-mkt-${i}`, [0.5, 0.52]])) as Record<string, [number, number]>);
+    const out = await callMatchedRandom({}, () => true);
+    expect(out.calls).toEqual({ [BASE_DESKS.random]: 1 });
+    const r = (await buildLedger()).calls.find((c) => c.desk === BASE_DESKS.random)!;
+    expect(["base-mkt-00", "base-mkt-01"]).toContain(r.marketId); // same category, about 10 days, priced near even
+    expect(r.extra).toMatchObject({ baseline: true, matchedTo: String(id), matchedDesk: "news" });
+    expect(r.side).toBe(randomSide(id, { venue: r.venue, marketId: r.marketId }));
+    expect(r.reasons).toMatch(new RegExp(`Matched to call ${id} \\(news\\)`));
+    // Matched once: the next run finds nothing to match.
+    expect((await callMatchedRandom({}, () => true)).handled).toBe(0);
   });
 
   it("samples only markets with a recent two-sided price", async () => {
@@ -586,7 +621,7 @@ describe("the baselines", () => {
     expect((await baselineUniverse()).map((x) => x.marketId)).toEqual(["base-mkt-00"]);
   });
 
-  it("random pick skips markets outside 35-65 cents, and no baseline takes a fill more than 2 cents worse than the best price", async () => {
+  it("no baseline takes a fill more than 2 cents worse than the best price", async () => {
     await seedWatched(3);
     const u = await baselineUniverse();
     liveAt({ "base-mkt-00": [0.2, 0.22], "base-mkt-01": [0.5, 0.52], "base-mkt-02": [0.5, 0.52] });
@@ -605,8 +640,8 @@ describe("the baselines", () => {
       return out;
     });
     const out = await callBaselines({ day: "2026-12-01", size: 3, universe: 3 }, u.map((target, i) => ({ target, rank: i + 1 })), {}, () => true);
-    expect(out.calls).toEqual({ [BASE_DESKS.market]: 2, [BASE_DESKS.random]: 1 });
-    expect(out.noCall).toMatchObject({ "random pick: price not between 35¢ and 65¢": 1, "fill more than 2¢ worse than the best price": 2 });
+    expect(out.calls).toEqual({ [BASE_DESKS.market]: 2 });
+    expect(out.noCall).toMatchObject({ "fill more than 2¢ worse than the best price": 1 });
     expect((await q<{ market_id: string }>("SELECT DISTINCT market_id FROM calls ORDER BY 1")).map((r) => r.market_id)).toEqual(["base-mkt-00", "base-mkt-01"]);
   });
 
@@ -621,12 +656,12 @@ describe("the baselines", () => {
     liveAt(Object.fromEntries(u.map((t, i) => [t.marketId, i === 0 ? [0.08, 0.1] : i === 1 ? [0.9, 0.92] : [0.5, 0.52]])) as Record<string, [number, number]>);
     const out = await callBaselines({ day: "2026-12-01", size: u.length, universe: u.length }, u.map((target, i) => ({ target, rank: i + 1 })), {}, () => true);
     expect(out.handled).toBe(5);
-    // Every market gets "always the market"; "random pick" only the three priced near even; the fade only the two long shots.
-    expect(out.calls).toEqual({ [BASE_DESKS.market]: 5, [BASE_DESKS.random]: 3, [BASE_DESKS.longshot]: 2 });
+    // Every market gets "always the market"; only the two priced as long shots get the fade. The random pick is matched to our own calls instead.
+    expect(out.calls).toEqual({ [BASE_DESKS.market]: 5, [BASE_DESKS.longshot]: 2 });
     expect(await baselineUniverse()).toEqual([]);
 
     const l = await buildLedger();
-    expect(l.calls).toHaveLength(10);
+    expect(l.calls).toHaveLength(7);
     const first = l.calls.filter((c) => c.marketId === "base-mkt-00");
     // One read of the order book, shared by the three baselines.
     expect(new Set(first.map((c) => c.snapshotId)).size).toBe(1);
@@ -638,7 +673,7 @@ describe("the baselines", () => {
     // Baselines are scored but never take a place in the paper book.
     expect(l.positions).toHaveLength(0);
     expect(l.skipped).toHaveLength(0);
-    expect(l.desks.map((d) => [d.desk, d.baseline, d.calls])).toEqual([[BASE_DESKS.longshot, true, 2], [BASE_DESKS.market, true, 5], [BASE_DESKS.random, true, 3]]);
+    expect(l.desks.map((d) => [d.desk, d.baseline, d.calls])).toEqual([[BASE_DESKS.longshot, true, 2], [BASE_DESKS.market, true, 5]]);
   });
 
   it("scores a baseline at the market's own score, and its profit or loss at its logged fill", async () => {
@@ -670,13 +705,13 @@ describe("the baselines", () => {
     await getPool().query("INSERT INTO job_state (job, state) VALUES ('base.desks', $1)", [JSON.stringify({ day: today, sample, next: 1, universe: 4 })]);
     const r = await runJob("base.desks", ["base.desks"], baselinesJob);
     expect(r.outcome).toBe("done");
-    expect(r.note).toMatch(/3 sampled market\(s\) handled, 6 baseline call\(s\) written/);
+    expect(r.note).toMatch(/3 sampled market\(s\) handled, 3 baseline call\(s\) written; random pick: none of our calls waiting for a match/);
     const called = await q<{ market_id: string }>("SELECT DISTINCT market_id FROM calls ORDER BY 1");
     expect(called.map((c) => c.market_id)).toEqual(sample.slice(1).map((s) => s.marketId).sort());
     // Run again the same day: nothing more is drawn or written.
     const again = await runJob("base.desks", ["base.desks"], baselinesJob);
     expect(again.note).toMatch(/today's sample is done/);
-    expect((await q("SELECT 1 FROM calls")).length).toBe(6);
+    expect((await q("SELECT 1 FROM calls")).length).toBe(3);
   });
 
   it("stores a published outcome once, like a forecast", async () => {

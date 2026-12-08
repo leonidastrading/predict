@@ -18,8 +18,8 @@ export const BASE_RULES = {
   sampleOrder: "sha256(day|venue|market id), lowest first",
   /** Long-shot fade: a side priced at or below this is the long shot, and the baseline buys against it. */
   longShotAt: 0.15,
-  /** Random pick: YES when the first hex digit of sha256(random|day|venue|market id) is even, else NO. */
-  randomSide: "first hex digit of sha256(random|day|venue|market id): even = YES, odd = NO",
+  /** Random pick: YES when the first hex digit of sha256(random|matched call id|venue|market id) is even, else NO. */
+  randomSide: "first hex digit of sha256(random|matched call id|venue|market id): even = YES, odd = NO",
   /** Dollars the logged paper fill is sized for, fee included. */
   referenceStake: 100,
   /**
@@ -32,6 +32,16 @@ export const BASE_RULES = {
    * range, so the coin flip is close to an even bet (owner's decision, Dec 6, 2026).
    */
   randomBand: [0.35, 0.65],
+  /**
+   * Random pick, matched to our own calls (owner's decision, Dec 8, 2026): it
+   * no longer uses the daily sample. For each first call with a fill from our
+   * own desks (not the cross-venue spread desk), it makes one random call on a
+   * watched market in the same category whose time to close is between half
+   * and twice the time our call had to its close, priced in the range above.
+   * Among those it takes the lowest sha256(match|call id|venue|market id).
+   * It tries on each run until the call is this many hours old.
+   */
+  randomMatch: { withinHours: 24, closeRatioLow: 0.5, closeRatioHigh: 2 },
   /**
    * No baseline call when its paper fill's average price would be more than
    * this many dollars a contract above the best price shown for that side

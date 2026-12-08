@@ -323,8 +323,9 @@ export default async function ScoreboardPage() {
         <p className="muted small">
           The baselines have no view. Each takes the market&apos;s own price as its probability, so its scores equal the
           market&apos;s by design. They differ only in the side they buy: the likelier side, a side picked by a fixed
-          hash, or the side against a long shot. The random pick only calls markets priced between 35¢ and 65¢, and none of them
-          calls when its fill would average more than 2¢ above the best price shown. Their profit or loss shows what trading with no skill costs after the
+          hash, or the side against a long shot. The random pick is matched to our own calls: for each one, a market in the same
+          category with a similar time to close, priced between 35¢ and 65¢. None of them calls when its fill would
+          average more than 2¢ above the best price shown. Their profit or loss shows what trading with no skill costs after the
           spread and fees. A desk is worth something only if it does better than these.
         </p>
       )}

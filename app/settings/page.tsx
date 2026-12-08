@@ -388,12 +388,15 @@ export default async function SettingsPage() {
           <li>
             Baselines: each day {BASE_RULES.sampleSize} watched markets closing within {BASE_RULES.maxDaysToClose} days,
             with a bid and an ask logged in the last {BASE_RULES.twoSidedWithinHours} hours, are drawn by a fixed hash.
-            Three no-skill desks call each one at the market&apos;s own price: the likelier side, a side picked by hash
-            (only on markets priced between {(BASE_RULES.randomBand[0] * 100).toFixed(0)} and{" "}
-            {(BASE_RULES.randomBand[1] * 100).toFixed(0)} cents), and the side against any long shot priced at{" "}
-            {(BASE_RULES.longShotAt * 100).toFixed(0)} cents or less. No baseline call is made when its paper fill would
-            average more than {(BASE_RULES.maxSlippage * 100).toFixed(0)} cents above the best price shown. They are
-            scored but never take a place in the paper book.
+            Two no-skill desks call each one at the market&apos;s own price: the likelier side, and the side against any
+            long shot priced at {(BASE_RULES.longShotAt * 100).toFixed(0)} cents or less. The random pick is matched to
+            our own calls instead: for each of our first calls with a fill (not the cross-venue spread desk), one market
+            in the same category, with between {BASE_RULES.randomMatch.closeRatioLow} and{" "}
+            {BASE_RULES.randomMatch.closeRatioHigh} times our call&apos;s time to close left, priced between{" "}
+            {(BASE_RULES.randomBand[0] * 100).toFixed(0)} and {(BASE_RULES.randomBand[1] * 100).toFixed(0)} cents, with
+            the market and the side picked by hash. No baseline call is made when its paper fill would average more
+            than {(BASE_RULES.maxSlippage * 100).toFixed(0)} cents above the best price shown. They are scored but never
+            take a place in the paper book.
           </li>
           <li>
             Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is

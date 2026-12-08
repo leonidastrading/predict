@@ -156,7 +156,7 @@ refuses unregistered callers from shared addresses.
 | `news` | 5 min | Reads the public news feeds and logs each headline when first seen; pairs fresh ones with watched markets by text; a cheap AI pass rules out coincidences and a careful one says which way the news points; logs the price then, our estimate and the gap for every pair read; writes a call when the estimate beats the live price by enough. Also logs the sentiment readings. Uses its own share of the daily AI cap. |
 | `data` | 10 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
 | `weather` | 10 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
-| `baselines` | 20 min | Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs the three no-skill baselines on it. Later runs the same day only carry on if the first was cut short. |
+| `baselines` | 20 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
 
 Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
@@ -211,7 +211,12 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     place in the paper book. Since Dec 6, 2026 (owner's decision): they sample
     only markets with a bid and an ask logged in the last 3 hours, the random
     pick calls only markets priced 35-65¢, and no baseline call is made when
-    its fill would average more than 2¢ above the best price shown.
+    its fill would average more than 2¢ above the best price shown. Since Dec
+    8, 2026 (owner's decision) the random pick no longer uses the daily
+    sample: for each first call with a fill from our own desks (not the
+    cross-venue spread desk) it makes one random call on a watched market in
+    the same category, with between half and twice that call's time to close,
+    priced 35-65¢. It tries on every run (every 20 minutes) for 24 hours.
 - `src/lib/calls.ts` is the only place a call is written. It refuses a price
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.
