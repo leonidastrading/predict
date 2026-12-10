@@ -12,7 +12,7 @@ export interface MiPolicy {
 }
 
 export interface WatchSettings {
-  /** Most markets to snapshot from the order book every few minutes. */
+  /** Most markets to snapshot from the order book every 30 minutes. */
   maxWatched: number;
   /** Only auto-watch markets that trade at least this many contracts a day. */
   minVolume24h: number;

@@ -146,18 +146,22 @@ refuses unregistered callers from shared addresses.
 
 | Job | Every | What |
 | --- | --- | --- |
-| `kalshi-catalogue` | 5 min | Walks all open Kalshi markets once an hour, resuming where it stopped; logs catalogue changes and list prices (on change). |
-| `polyus-catalogue` | 10 min | The same for Polymarket US. |
-| `books` | 5 min | Order books (top 5 levels) for watched markets. |
+| `kalshi-catalogue` | 30 min | Walks all open Kalshi markets once an hour, resuming where it stopped; logs catalogue changes and list prices (on change). |
+| `polyus-catalogue` | 30 min | The same for Polymarket US. |
+| `books` | 30 min | Order books (top 5 levels) for watched markets. |
 | `watchlist` | hourly | Picks the watched markets from Settings. Each venue's list is also re-picked as soon as its hourly pass finishes, and when the watch settings are saved. |
 | `resolutions` | 30 min | Results as published by each venue. |
-| `pairs` | 10 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. The careful check is asked first about the pairs whose quoted prices leave the most room for a gap, and is asked once per pair of events: other rungs of the same ladder (or names on the same list) take its answer when code can show their wording is identical apart from the outcome (`src/desks/gap/family.ts`). A match counts only under the careful-check prompt in force; older matches are checked again. |
-| `gap-scan` | 5 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
-| `news` | 5 min | Reads the public news feeds and logs each headline when first seen; pairs fresh ones with watched markets by text; a cheap AI pass rules out coincidences and a careful one says which way the news points; logs the price then, our estimate and the gap for every pair read; writes a call when the estimate beats the live price by enough. Also logs the sentiment readings. Uses its own share of the daily AI cap. |
-| `data` | 10 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
-| `weather` | 10 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
-| `baselines` | 20 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
+| `pairs` | 30 min | Cross-venue matching: finds candidate pairs by text, then has the AI check them (cheap first pass, careful final check). Needs `ANTHROPIC_API_KEY`; stops at the daily spend cap and carries on after midnight ET. The careful check is asked first about the pairs whose quoted prices leave the most room for a gap, and is asked once per pair of events: other rungs of the same ladder (or names on the same list) take its answer when code can show their wording is identical apart from the outcome (`src/desks/gap/family.ts`). A match counts only under the careful-check prompt in force; older matches are checked again. |
+| `gap-scan` | 30 min | For each confirmed pair, reads both order books together and writes two linked calls when a gap survives both venues' fees. |
+| `news` | 30 min | Reads the public news feeds and logs each headline when first seen; pairs fresh ones with watched markets by text; a cheap AI pass rules out coincidences and a careful one says which way the news points; logs the price then, our estimate and the gap for every pair read; writes a call when the estimate beats the live price by enough. Also logs the sentiment readings. Uses its own share of the daily AI cap. |
+| `data` | 30 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
+| `weather` | 30 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
+| `baselines` | 30 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
 
+All jobs start together, on the hour and at half past (the hourly ones on the hour), so the
+database sleeps between runs instead of staying awake all day. A timer such as "read at most
+hourly" counts as due when it is within 5 minutes (`src/lib/schedule.ts`), so start-time drift
+never pushes a read to the run after next.
 Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
@@ -216,7 +220,7 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     sample: for each first call with a fill from our own desks (not the
     cross-venue spread desk) it makes one random call on a watched market in
     the same category, with between half and twice that call's time to close,
-    priced 35-65¢. It tries on every run (every 20 minutes) for 24 hours.
+    priced 35-65¢. It tries on every run (every 30 minutes) for 24 hours.
 - `src/lib/calls.ts` is the only place a call is written. It refuses a price
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.
@@ -237,7 +241,7 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   into our side's bids shown (best first) after the buying and selling fee,
   with the time left then; a call's page also lists each day (Eastern Time):
   its highest, lowest and last bid. Markets with a call stay on the watch list
-  (order books every few minutes) until they close. The paper book still holds
+  (order books every 30 minutes) until they close. The paper book still holds
   every call to its result.
 - Taking profit at 89¢, a rule set in advance and compared after the fact
   (Scoreboard, Calls, each call's page; `ledger` and `scoreboard` exports): at

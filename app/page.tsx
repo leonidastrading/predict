@@ -352,7 +352,7 @@ export default async function Home() {
         </div>
         <div className="card">
           <div className="stat">{Number(c?.watched ?? 0).toLocaleString()}</div>
-          <div className="muted small">watched (order book read every few minutes)</div>
+          <div className="muted small">watched (order book read every 30 minutes)</div>
         </div>
         <div className="card">
           <div className="stat">{Number(c?.snapsToday ?? 0).toLocaleString()}</div>

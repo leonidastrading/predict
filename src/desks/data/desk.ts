@@ -1,3 +1,4 @@
+import { RUN_SLACK_MS } from "@/lib/schedule";
 import { q } from "@/lib/db";
 import { saveActual, latestForecast, saveForecast, type ForecastRow } from "@/lib/forecasts";
 import { errorText, logFallback } from "@/lib/health";
@@ -357,7 +358,7 @@ export async function readSources(
     // A source whose last read failed is tried again sooner than its usual interval.
     const lastFailed = st.triedAt !== undefined && (st.okAt === undefined || st.okAt < st.triedAt);
     const everyMin = lastFailed ? Math.min(DATA_RULES.retryFailedAfterMinutes, DATA_RULES.readEveryMinutes[source]) : DATA_RULES.readEveryMinutes[source];
-    if (st.triedAt && now - st.triedAt < everyMin * 60_000) continue;
+    if (st.triedAt && now - st.triedAt < everyMin * 60_000 - RUN_SLACK_MS) continue;
     st.triedAt = now;
     try {
       const note = await readers[source]();

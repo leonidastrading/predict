@@ -1,3 +1,4 @@
+import { RUN_SLACK_MS } from "@/lib/schedule";
 import { aiKeyPresent, groupCapUsd, spentOn } from "@/lib/ai";
 import { saveForecast } from "@/lib/forecasts";
 import { errorText } from "@/lib/health";
@@ -135,7 +136,7 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
   const now = Date.now();
 
   // 1. Headlines.
-  if (!state.feedsAt || now - state.feedsAt >= NEWS_RULES.readEveryMinutes * 60_000 - 20_000) {
+  if (!state.feedsAt || now - state.feedsAt >= NEWS_RULES.readEveryMinutes * 60_000 - RUN_SLACK_MS) {
     const r = await readFeeds(opts, () => ctx.hasTime(110_000));
     state.feedsAt = now;
     await ctx.saveState(state as Record<string, unknown>);
@@ -146,7 +147,7 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
   }
 
   // 2. Sentiment readings (logged only).
-  if (!state.sentimentAt || now - state.sentimentAt >= SENTIMENT_RULES.readEveryMinutes * 60_000 - 20_000) {
+  if (!state.sentimentAt || now - state.sentimentAt >= SENTIMENT_RULES.readEveryMinutes * 60_000 - RUN_SLACK_MS) {
     const s = await logSentiment(opts);
     state.sentimentAt = now;
     await ctx.saveState(state as Record<string, unknown>);

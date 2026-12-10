@@ -1,3 +1,4 @@
+import { RUN_SLACK_MS } from "@/lib/schedule";
 import { aiKeyPresent, spentOn } from "@/lib/ai";
 import { getSettings } from "@/lib/settings";
 import { runJob, type HealthReport, type JobContext, type JobResult } from "@/jobs/runner";
@@ -17,7 +18,7 @@ export async function pairsJob(ctx: JobContext): Promise<JobResult> {
   let processed = 0;
 
   // 1. Candidate search (no AI): at most hourly.
-  const due = !state.candidatesAt || Date.now() - state.candidatesAt > PAIR_RULES.candidateRefreshMinutes * 60_000;
+  const due = !state.candidatesAt || Date.now() - state.candidatesAt > PAIR_RULES.candidateRefreshMinutes * 60_000 - RUN_SLACK_MS;
   if (due) {
     const c = await refreshCandidates();
     await ctx.saveState({ ...state, candidatesAt: Date.now() });

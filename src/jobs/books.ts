@@ -8,7 +8,7 @@ import { fetchKalshiOrderbooks, kalshiBookSnapshot } from "@/venues/kalshi";
 import { fetchPolyBook, polyBookSnapshot } from "@/venues/polyus";
 import type { Snapshot, Venue } from "@/venues/types";
 
-// Order-book snapshots for watched markets, every few minutes. Markets that did
+// Order-book snapshots for watched markets, every 30 minutes. Markets that did
 // not fit in this run's budget are taken first next run (oldest snapshot first).
 
 export async function watchedMarkets(venue: "kalshi" | "polyus"): Promise<string[]> {

@@ -1,3 +1,4 @@
+import { RUN_SLACK_MS } from "@/lib/schedule";
 import { q } from "@/lib/db";
 import { latestForecast, saveActual, saveForecast, type ForecastRow } from "@/lib/forecasts";
 import { errorText } from "@/lib/health";
@@ -214,7 +215,7 @@ export async function readWeather(state: WeatherState, stationIds: string[], opt
       }
     }
     const info = st.info;
-    if (!st.forecastTriedAt || now - st.forecastTriedAt >= WEATHER_RULES.readEveryMinutes * 60_000) {
+    if (!st.forecastTriedAt || now - st.forecastTriedAt >= WEATHER_RULES.readEveryMinutes * 60_000 - RUN_SLACK_MS) {
       st.forecastTriedAt = now;
       try {
         const temps = await fetchGridTemps(info, opts);
@@ -265,7 +266,7 @@ export async function readWeather(state: WeatherState, stationIds: string[], opt
         fail(e, `ensemble for ${id}`);
       }
     }
-    if (!st.reportsTriedAt || now - st.reportsTriedAt >= WEATHER_RULES.reportsEveryMinutes * 60_000) {
+    if (!st.reportsTriedAt || now - st.reportsTriedAt >= WEATHER_RULES.reportsEveryMinutes * 60_000 - RUN_SLACK_MS) {
       st.reportsTriedAt = now;
       try {
         const list = await fetchClimateList(id.slice(1), opts);

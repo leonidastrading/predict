@@ -172,7 +172,7 @@ export default async function SpreadsPage() {
               </p>
               <p className="muted small" style={{ margin: "6px 0 0" }}>
                 Checked {fmtET(pair.decidedAt)} by {pair.aiModel} (prompt {pair.promptVersion}). Uses the last logged
-                order books; the scan itself reads both books fresh every 5 minutes.
+                order books; the scan itself reads both books fresh every 30 minutes.
               </p>
             </div>
           );

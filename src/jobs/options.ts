@@ -1,3 +1,4 @@
+import { RUN_SLACK_MS } from "@/lib/schedule";
 import { q } from "@/lib/db";
 import { saveForecast } from "@/lib/forecasts";
 import { getJson } from "@/lib/http";
@@ -50,7 +51,7 @@ export function rangeOf(strikeType: string | null, floor: number | null, cap: nu
 
 export async function optionsJob(ctx: JobContext): Promise<JobResult> {
   const last = typeof ctx.state.lastRunAt === "number" ? ctx.state.lastRunAt : 0;
-  if (Date.now() - last < OPTIONS_RULES.everyMinutes * 60_000 - 20_000) return { outcome: "skipped", processed: 0, note: "read in the last hour" };
+  if (Date.now() - last < OPTIONS_RULES.everyMinutes * 60_000 - RUN_SLACK_MS) return { outcome: "skipped", processed: 0, note: "read in the last hour" };
   await ctx.saveState({ lastRunAt: Date.now() });
   const opts = { deadline: ctx.deadline - 3000, onRetry: ctx.onRetry, retries: 1 };
   const books: Partial<Record<"BTC" | "ETH", DeribitOption[]>> = {};

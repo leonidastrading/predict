@@ -1,3 +1,4 @@
+import { RUN_SLACK_MINUTES } from "@/lib/schedule";
 import { q, tx } from "@/lib/db";
 import { aiStructured, type AiFailure } from "@/lib/ai";
 import { errorText, logFallback } from "@/lib/health";
@@ -180,7 +181,7 @@ const QUEUE_SELECT = `
   JOIN news_items n ON n.id = nq.news_id
   JOIN markets m ON m.venue = nq.venue AND m.market_id = nq.market_id
   JOIN market_versions v ON v.id = m.latest_version_id`;
-const retryable = `(nq.last_attempt_at IS NULL OR nq.last_attempt_at < now() - make_interval(mins => ${NEWS_RULES.retryAfterMinutes}))`;
+const retryable = `(nq.last_attempt_at IS NULL OR nq.last_attempt_at < now() - make_interval(mins => ${NEWS_RULES.retryAfterMinutes - RUN_SLACK_MINUTES}))`;
 
 const headlineOf = (r: QueueRow): Headline => ({
   title: r.n_title,
@@ -403,7 +404,7 @@ export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, max
      WHERE nq.stage = 'final' AND ${retryable}
        AND NOT EXISTS (
          SELECT 1 FROM news_checks c WHERE c.venue = nq.venue AND c.market_id = nq.market_id AND c.stage = 'final'
-           AND c.checked_at > now() - make_interval(mins => ${NEWS_RULES.checkMarketEveryMinutes}))
+           AND c.checked_at > now() - make_interval(mins => ${NEWS_RULES.checkMarketEveryMinutes - RUN_SLACK_MINUTES}))
      GROUP BY nq.venue, nq.market_id ORDER BY max(n.first_seen_at) DESC LIMIT $1`,
     [maxMarkets],
   );

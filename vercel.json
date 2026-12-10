@@ -3,75 +3,75 @@
   "crons": [
     {
       "path": "/api/cron/books",
-      "schedule": "*/5 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/kalshi-catalogue",
-      "schedule": "1-59/5 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/polyus-catalogue",
-      "schedule": "2-59/10 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/resolutions",
-      "schedule": "7,37 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/watchlist",
-      "schedule": "23 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/gap-scan",
-      "schedule": "3-59/5 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/pairs",
-      "schedule": "4-59/10 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/data",
-      "schedule": "6-59/10 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/baselines",
-      "schedule": "9-59/20 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/weather",
-      "schedule": "8-59/10 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/news",
-      "schedule": "*/5 * * * *"
+      "schedule": "0,30 * * * *"
     },
     {
       "path": "/api/cron/probe",
-      "schedule": "47 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/fees",
-      "schedule": "53 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/official",
-      "schedule": "29 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/options",
-      "schedule": "14 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/crowds",
-      "schedule": "36 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/keyed",
-      "schedule": "22 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/polyintl",
-      "schedule": "17 * * * *"
+      "schedule": "0 * * * *"
     }
   ]
 }

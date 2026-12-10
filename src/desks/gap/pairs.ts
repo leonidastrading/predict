@@ -1,3 +1,4 @@
+import { RUN_SLACK_MINUTES } from "@/lib/schedule";
 import { q, tx } from "@/lib/db";
 import { aiStructured, type AiFailure } from "@/lib/ai";
 import { logFallback, logInfo } from "@/lib/health";
@@ -470,7 +471,7 @@ async function sweepFamily(parentId: number, out: StageOutcome): Promise<void> {
   if (reused) logLine({ pairFamily: { fromDecision: parentId, verdict: parent.verdict, reusedFor: reused, sample } });
 }
 
-const retryable = `(last_attempt_at IS NULL OR last_attempt_at < now() - make_interval(mins => ${PAIR_RULES.retryAfterMinutes}))`;
+const retryable = `(last_attempt_at IS NULL OR last_attempt_at < now() - make_interval(mins => ${PAIR_RULES.retryAfterMinutes - RUN_SLACK_MINUTES}))`;
 
 /**
  * First pass with the cheap model: one request per Polymarket US market with
