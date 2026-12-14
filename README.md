@@ -192,7 +192,12 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   - `data.weather`: daily high and low temperature markets against the
     Weather Service forecast for the station the rules name
     (`src/desks/data/weather.ts`). No call once the day has begun at the
-    station.
+    station. **Calls stopped on Dec 14, 2026** (`WEATHER_RULES.makeCalls`):
+    calls made Dec 9-14 lost about 30% before fees, worse than the matched
+    random pick, because the estimate's chances did not track what happened.
+    Forecasts and readings are still logged and estimates still worked out;
+    no call is written until a rebuilt estimate beats the market's prices on
+    the days already logged and the owner turns calls back on.
   - `data.inflation`, `data.jobs`, `data.gdp`: public forecasts against the
     market (`src/desks/data`). `terms.ts` reads what each market needs from the
     venue's own fields with strict patterns and skips, with the reason, anything

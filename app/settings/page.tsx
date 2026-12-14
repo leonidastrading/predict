@@ -372,6 +372,14 @@ export default async function SettingsPage() {
             station. The spread around a forecast is measured from this tool&apos;s own log of forecasts against the
             readings later reported; no call is made until {WEATHER_RULES.minHistory} station-days are on record, once
             the day has begun at the station, or more than {WEATHER_RULES.maxLeadHours} hours ahead.
+            {WEATHER_RULES.makeCalls ? null : (
+              <>
+                {" "}
+                <strong>Calls are stopped</strong> since December 14, 2026: calls made December 9 to 14 lost about 30% before
+                fees, worse than the random pick, because the estimate&apos;s chances did not match what happened. Forecasts
+                and readings are still logged while the estimate is rebuilt and tested against the market&apos;s prices.
+              </>
+            )}
           </li>
           <li>
             News reaction: headlines from {NEWS_FEEDS.length} public feeds are logged when first seen. A fresh one (the

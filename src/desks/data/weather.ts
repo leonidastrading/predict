@@ -361,12 +361,15 @@ export function weatherReasons(t: WeatherTerms, station: StationInfo, f: Forecas
     .join(" ");
 }
 
+export const CALLS_STOPPED = "weather calls are stopped while the estimate is rebuilt";
+
 export async function scanWeather(
   entries: WeatherEntry[],
   state: WeatherState,
   opts: GetOptions,
   hasTime: () => boolean,
   clock: () => Date = () => new Date(),
+  makeCalls: boolean = WEATHER_RULES.makeCalls,
 ): Promise<WeatherScan> {
   const now = clock();
   const out: WeatherScan = {
@@ -451,6 +454,10 @@ export async function scanWeather(
     });
   }
 
+  if (!makeCalls) {
+    if (cands.length) out.noCall[CALLS_STOPPED] = cands.length;
+    return out;
+  }
   const res = await callCandidates(
     cands,
     {

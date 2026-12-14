@@ -52,15 +52,16 @@ interface MarketDbRow {
 }
 
 /** Every open market the desk reads, with its terms or the reason it is skipped. */
-export async function loadDataMarkets(): Promise<DataMarket[]> {
+/** Open data markets; `at` is the moment of the read (tests pass a fixed one). */
+export async function loadDataMarkets(at: Date = new Date()): Promise<DataMarket[]> {
   const rows = await q<MarketDbRow>(
     `SELECT m.venue, m.market_id, v.series_id, v.title, v.subtitle, v.rules_primary, v.close_time, v.raw
      FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
      WHERE NOT m.resolved AND m.tradable_in_mi
        AND (m.status IS NULL OR m.status IN ('active','open','MARKET_STATUS_OPEN'))
-       AND (m.close_time IS NULL OR m.close_time > now())
+       AND (m.close_time IS NULL OR m.close_time > $3)
        AND ((m.venue = 'kalshi' AND v.series_id = ANY($1::text[])) OR (m.venue = 'polyus' AND m.market_id ~ ANY($2::text[])))`,
-    [Object.keys(KALSHI_SERIES), POLYUS_SLUGS.map((s) => s.pattern)],
+    [Object.keys(KALSHI_SERIES), POLYUS_SLUGS.map((s) => s.pattern), at],
   );
   const out: DataMarket[] = [];
   for (const r of rows) {

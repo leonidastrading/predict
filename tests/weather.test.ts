@@ -14,7 +14,7 @@ const { buildLedger } = await import("@/lib/ledger");
 const { polyusFeeTerms, kalshiFeeTerms } = await import("@/rules/fees");
 const { rulesManifest } = await import("@/rules/version");
 const { dayStart, durationHours, localDay, parseClimateReport, parseGridTemps, parseStation } = await import("@/sources/nws");
-const { loadWeatherMarkets, scanWeather, weatherErrors, weatherTermsFor } = await import("@/desks/data/weather");
+const { CALLS_STOPPED, loadWeatherMarkets, scanWeather, weatherErrors, weatherTermsFor } = await import("@/desks/data/weather");
 const { WEATHER_RULES } = await import("@/desks/data/weatherRules");
 const { setLiveReaderForTests } = await import("@/desks/single");
 import type { WeatherMarket, WeatherState } from "@/desks/data/weather";
@@ -206,7 +206,7 @@ describe("the forecast's track record, from this tool's own log", () => {
       }
       return out;
     });
-    const scan = () => scanWeather(entries, state, {}, () => true, () => now);
+    const scan = () => scanWeather(entries, state, {}, () => true, () => now, true);
 
     // No track record yet: nothing is called, and the reason says so.
     const first = await scan();
@@ -237,6 +237,25 @@ describe("the forecast's track record, from this tool's own log", () => {
     expect(k.extra).toMatchObject({ station: "KNYC", kind: "tmax", day: "2026-12-02", leadHours: 4, hits: 96, stationDays: 160 });
     expect(l.calls.find((c) => c.venue === "polyus")!.reasons).not.toMatch(/Weather Company/);
     for (const c of l.calls) for (const s of c.sources) expect(new Date(s.firstSeenAt).getTime()).toBeLessThanOrEqual(c.madeAt.getTime());
+  });
+
+  it("writes no call while weather calls are stopped, but still works out the estimates", async () => {
+    expect(WEATHER_RULES.makeCalls).toBe(false);
+    const K = kalshi();
+    await saveCatalogue([record(K)], policy);
+    const entries = await loadWeatherMarkets();
+    const now = new Date("2026-12-02T01:00:00Z");
+    const state: WeatherState = { KNYC: { info: NYC, forecastOkAt: now.getTime() - 60_000 } };
+    await logDay("tmax", "2026-12-02", 44.6, null, 10);
+    for (let i = 0; i < 160; i++) {
+      const day = new Date(Date.parse("2026-06-01T00:00:00Z") + i * 86_400_000).toISOString().slice(0, 10);
+      await logDay("tmax", day, 70, 70 + [0, 1, -1, 2, -2][i % 5]!, 30);
+    }
+    const scan = await scanWeather(entries, state, {}, () => true, () => now);
+    expect(scan.estimated).toBe(1);
+    expect(scan.calls).toBe(0);
+    expect(scan.noCall).toEqual({ [CALLS_STOPPED]: 1 });
+    expect(await q("SELECT 1 FROM calls")).toHaveLength(0);
   });
 
   it("makes no call once the day has begun, too far ahead, or when the station has not been read", async () => {

@@ -3,6 +3,15 @@
 
 export const WEATHER_RULES = {
   desk: "data.weather",
+  /**
+   * Calls stopped on 2026-12-14 at the owner's word. Calls made Dec 9-14 lost
+   * about 30% before fees, worse than the matched random pick: the estimate's
+   * chances did not track what happened, while the market's prices did. The
+   * desk keeps reading forecasts and reports, and still works out its
+   * estimates, but writes no call until a rebuilt estimate has beaten the
+   * market's prices on the days already logged and the owner turns calls on.
+   */
+  makeCalls: false,
   /** Smallest edge after fees, in dollars a contract, for a call. */
   minEdgePerContract: 0.05,
   referenceStake: 100,

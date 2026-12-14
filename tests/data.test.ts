@@ -297,7 +297,7 @@ describe("the data and forecasts desk", () => {
   };
   async function seed() {
     await saveCatalogue([record(K), record(P)], policy);
-    const markets = await loadDataMarkets();
+    const markets = await loadDataMarkets(NOW);
     const releaseDays = new Map(markets.filter((m) => m.terms).map((m) => [m.terms!.subject, m.terms!.releaseDay]));
     for (const f of clevelandForecasts("mom", longRecord(), releaseDays, etDay(NOW))) await saveForecast(f);
     await getPool().query("ALTER TABLE forecasts DISABLE TRIGGER forecasts_append_only");
