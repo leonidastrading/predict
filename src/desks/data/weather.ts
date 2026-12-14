@@ -4,8 +4,9 @@ import { latestForecast, saveActual, saveForecast, type ForecastRow } from "@/li
 import { errorText } from "@/lib/health";
 import { OutOfTime, type GetOptions } from "@/lib/http";
 import { pct } from "@/lib/num";
-import { probFromTrackRecord, type Range } from "@/desks/data/model";
-import { ENSEMBLE_MODEL, OPEN_METEO_ENSEMBLE, ensembleProb, fetchEnsemble } from "@/sources/openmeteo";
+import type { Range } from "@/desks/data/model";
+import { blendMisses, estimateAt, loadWxHistory, type Miss } from "@/desks/data/weatherModel";
+import { ENSEMBLE_MODEL, OPEN_METEO_ENSEMBLE, fetchEnsemble } from "@/sources/openmeteo";
 import { WEATHER_RULES } from "@/desks/data/weatherRules";
 import { callCandidates, type Candidate, type SideChoice } from "@/desks/single";
 import {
@@ -17,11 +18,11 @@ import type { Snapshot } from "@/venues/types";
 // Weather: daily high and low temperature markets against the National
 // Weather Service forecast for the same station.
 //
-// The forecast is one number. The spread around it comes from this tool's own
-// record: every forecast is logged when first seen, every reading when the
-// next morning's climate report is out, and the misses between the two (at the
-// same number of hours before the day began) are the track record. Until that
-// record is long enough, the desk only logs.
+// Every forecast is logged when first seen, every reading when the next
+// morning's climate report is out. The estimate (src/desks/data/weatherModel.ts)
+// blends the Weather Service forecast with the ensemble's middle value,
+// corrects for each station's own lean, and takes the spread from the misses
+// on record. Calls are stopped since 2026-12-14 (WEATHER_RULES.makeCalls).
 
 const DESK = WEATHER_RULES.desk;
 
@@ -345,13 +346,22 @@ export interface WeatherScan {
 const cents = (p: number | null | undefined) => (p === null || p === undefined ? "no price" : `${Math.round(p * 100)} cents`);
 const hoursText = (h: number) => `${h} hour${h === 1 ? "" : "s"}`;
 
-export function weatherReasons(t: WeatherTerms, station: StationInfo, f: ForecastRow, lead: number, r: { p: number; hits: number; n: number }, snap: Snapshot, c: SideChoice): string {
+export function weatherReasons(
+  t: WeatherTerms,
+  station: StationInfo,
+  lead: number,
+  r: { p: number; forecast: number; nws: number; ensMean: number; lean: number; stationDays: number; allDays: number; hits: number },
+  snap: Snapshot,
+  c: SideChoice,
+): string {
   const what = t.kind === "tmax" ? "high" : "low";
   const mid = snap.yesBid !== null && snap.yesAsk !== null ? (snap.yesBid + snap.yesAsk) / 2 : null;
+  const leanText = Math.abs(r.lean) < 0.05 ? "about right on average" : `about ${Math.abs(r.lean).toFixed(1)}°F too ${r.lean > 0 ? "low" : "high"} on average`;
   return [
     `This market pays YES if the ${what} temperature at ${station.name} on ${t.day} is ${t.needs}, as reported by ${t.settledBy}.`,
-    `The National Weather Service's forecast for that station put the ${what} at about ${f.value!.toFixed(0)}°F, ${hoursText(lead)} before the day begins there.`,
-    `Going by how far off its forecasts were at the same distance on the ${r.n} station-days this tool has logged so far, the reading would be ${t.needs} in ${r.hits} of ${r.n} cases, which makes YES about ${pct(r.p)} likely.`,
+    `${hoursText(lead)} before the day begins there, the National Weather Service's forecast put the ${what} at about ${r.nws.toFixed(0)}°F and the ensemble's middle value at about ${r.ensMean.toFixed(0)}°F; their average is about ${r.forecast.toFixed(0)}°F.`,
+    `Over the ${r.stationDays} days this tool has logged for this station, that average ran ${leanText}, so the estimate is moved by that much.`,
+    `Going by how far off it was at the same distance on ${r.allDays} station-days at all stations, the reading would be ${t.needs} in ${r.hits} of ${r.allDays} cases, which makes YES about ${pct(r.p)} likely.`,
     `The market's price for YES was about ${cents(mid)} (bid ${cents(snap.yesBid)}, ask ${cents(snap.yesAsk)}).`,
     `Buying ${c.side.toUpperCase()} at about ${cents(c.fill.avgPrice)} a contract costs less than our estimate once the fee is counted, leaving about ${((c.edge ?? 0) * 100).toFixed(1)} cents a contract on ${c.fill.contracts} contracts.`,
     t.settledBy === "The Weather Company" ? "This market settles on The Weather Company's reading, which can differ by a degree from the Weather Service's own report." : "",
@@ -374,9 +384,17 @@ export async function scanWeather(
   const now = clock();
   const out: WeatherScan = {
     markets: entries.length, skippedTerms: {}, estimated: 0, looked: 0, calls: 0, repeats: 0, noCall: {},
-    trackRecord: { tmax: (await weatherErrors("tmax", 24, now)).length, tmin: (await weatherErrors("tmin", 24, now)).length },
+    trackRecord: { tmax: 0, tmin: 0 },
     errors: [],
   };
+  const hist = await loadWxHistory(now);
+  const missCache = new Map<string, Miss[]>();
+  const missesFor = (kind: TempKind, leadHours: number) => {
+    const k = `${kind}|${leadHours}`;
+    if (!missCache.has(k)) missCache.set(k, blendMisses(hist, kind, leadHours, now.getTime()));
+    return missCache.get(k)!;
+  };
+  out.trackRecord = { tmax: missesFor("tmax", 24).length, tmin: missesFor("tmin", 24).length };
   const note = (why: string) => {
     out.noCall[why] = (out.noCall[why] ?? 0) + 1;
   };
@@ -417,21 +435,13 @@ export async function scanWeather(
       continue;
     }
     const leadHours = Math.floor(lead);
-    const sk = `${t.kind}|${leadHours}`;
-    if (!samples.has(sk)) samples.set(sk, await weatherErrors(t.kind, leadHours, now));
-    const errors = samples.get(sk)!;
-    if (errors.length < WEATHER_RULES.minHistory) {
-      note(`still building the forecast's track record (${WEATHER_RULES.minHistory} station-days needed)`);
+    const day = { subject: t.subject, station: t.stationId, kind: t.kind, dayStart: dayStart(t.day, info.timeZone).getTime() };
+    const est = estimateAt(hist, day, t.range, now.getTime(), missesFor(t.kind, leadHours));
+    if (!est.ok) {
+      note(est.why);
       continue;
     }
-    const nws = probFromTrackRecord(f.value, errors, t.range, WEATHER_RULES.step);
-    // The ensemble, when on file: the share of members in the range. The estimate is the average of the two inputs.
-    const ek = `ens|${t.subject}`;
-    if (!forecasts.has(ek)) forecasts.set(ek, await latestForecast("openmeteo.ensemble", t.subject, now));
-    const ef = forecasts.get(ek);
-    const members = Array.isArray(ef?.detail.members) ? (ef!.detail.members as number[]) : [];
-    const ens = members.length >= WEATHER_RULES.minEnsembleMembers ? ensembleProb(members, t.range) : null;
-    const r = { ...nws, p: ens ? (nws.p + ens.p) / 2 : nws.p, nwsP: nws.p, ens, ensembleForecastId: ef?.id ?? null };
+    const r = est;
     out.estimated += 1;
     cands.push({
       target: e.market,
@@ -440,15 +450,18 @@ export async function scanWeather(
       call: (snap, choice) => ({
         desk: DESK,
         ourProbYes: Math.round(r.p * 1e4) / 1e4,
-        reasons: weatherReasons(t, info, f, leadHours, r, snap, choice),
-        sources: [{ title: `National Weather Service forecast for ${info.name}, ${t.kind === "tmax" ? "high" : "low"} on ${t.day}`, url: f.url, firstSeenAt: f.firstSeenAt.toISOString() }],
+        reasons: weatherReasons(t, info, leadHours, r, snap, choice),
+        sources: [
+          { title: `National Weather Service forecast for ${info.name}, ${t.kind === "tmax" ? "high" : "low"} on ${t.day}`, url: f.url, firstSeenAt: f.firstSeenAt.toISOString() },
+          { title: `Open-Meteo ensemble (${ENSEMBLE_MODEL}) for ${info.name}, ${t.kind === "tmax" ? "high" : "low"} on ${t.day}`, url: OPEN_METEO_ENSEMBLE, firstSeenAt: new Date(r.ensSeenAt).toISOString() },
+        ],
         extra: {
           subject: t.subject, station: t.stationId, kind: t.kind, day: t.day, range: t.range, needs: t.needs, settledBy: t.settledBy,
           forecastId: f.id, forecastValue: f.value, forecastFirstSeenAt: f.firstSeenAt.toISOString(), leadHours,
-          method: r.ens ? "track record and ensemble" : "track record",
-          hits: r.hits, stationDays: r.n, nwsProb: Math.round(r.nwsP * 1e4) / 1e4,
-          ensembleProb: r.ens ? Math.round(r.ens.p * 1e4) / 1e4 : null, ensembleInRange: r.ens?.inRange ?? null, ensembleMembers: r.ens?.n ?? null,
-          ensembleForecastId: r.ensembleForecastId, minEdge: WEATHER_RULES.minEdgePerContract, referenceStake: WEATHER_RULES.referenceStake,
+          method: WEATHER_RULES.estimate.version,
+          blendedForecast: Math.round(r.forecast * 10) / 10, nwsForecast: r.nws, ensembleMean: r.ensMean,
+          stationLean: Math.round(r.lean * 100) / 100, stationDays: r.stationDays, allStationDays: r.allDays, hits: r.hits,
+          minEdge: WEATHER_RULES.minEdgePerContract, referenceStake: WEATHER_RULES.referenceStake,
         },
       }),
     });

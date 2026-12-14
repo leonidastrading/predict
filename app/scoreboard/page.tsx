@@ -7,6 +7,8 @@ import { CalibrationChart } from "@/components/CalibrationChart";
 import { EquityChart } from "@/components/EquityChart";
 import { TradeTable, type TradeRow } from "@/components/TradeTable";
 import { MEASURE_RULES } from "@/rules/measures";
+import { WEATHER_RULES } from "@/desks/data/weatherRules";
+import { latestWeatherReplay } from "@/jobs/weatherReplay";
 import { RULES_FROZEN, freezeBlockers, rulesVersion } from "@/rules/version";
 import { VENUE_LABEL, type Venue } from "@/venues/types";
 import type { DeskLine } from "@/lib/ledger";
@@ -24,6 +26,7 @@ function luckText(d: DeskLine): string {
 }
 
 export default async function ScoreboardPage() {
+  const replay = await latestWeatherReplay();
   const l = await buildLedger({ exits: true });
   const blockers = freezeBlockers();
   const rows: TradeRow[] = [...l.positions]
@@ -230,6 +233,9 @@ export default async function ScoreboardPage() {
         Scored calls in the order they were made, split into two equal halves. An edge that is real should show in both.
       </p>
 
+      <h2>Weather: replay before calls are turned back on</h2>
+      <WeatherReplayBlock replay={replay} />
+
       <h2>Desks: the paper results</h2>
       <div className="table-wrap">
         <table>
@@ -403,6 +409,77 @@ export default async function ScoreboardPage() {
         Downloads: <a href="/api/export/calls">calls</a> · <a href="/api/export/ledger">ledger</a> ·{" "}
         <a href="/api/export/book">paper book</a> · <a href="/api/export/scoreboard">scoreboard</a> ·{" "}
         <a href="/api/export/calibration">calibration</a> (CSV). As of {fmtET(l.asOf)}.
+      </p>
+    </>
+  );
+}
+
+function WeatherReplayBlock({ replay }: { replay: Awaited<ReturnType<typeof latestWeatherReplay>> }) {
+  const status = WEATHER_RULES.makeCalls ? "Weather calls are on." : "Weather calls are stopped since December 14, 2026.";
+  if (!replay) {
+    return (
+      <p className="muted">
+        {status} The replay runs every hour, on the hour, and has not run yet.
+      </p>
+    );
+  }
+  const b = (x: number | null) => (x === null ? "none" : x.toFixed(3));
+  const line = (name: string, s: { calls: number; won: number; staked: number; fees: number; pnl: number }) => (
+    <tr key={name}>
+      <td>{name}</td>
+      <td className="num">{s.calls}</td>
+      <td className="num">{s.calls ? pct(s.won / s.calls) : "none"}</td>
+      <td className="num">{usd(s.staked)}</td>
+      <td className="num">{usd(s.fees)}</td>
+      <td className="num">{usd(s.pnl)}</td>
+    </tr>
+  );
+  return (
+    <>
+      <p>
+        {status} Every settled weather market already logged, looked at again {"24 and 12"} hours before its day began,
+        with only what was known then: the forecasts first seen by then, the readings logged by then, and the last order
+        book read in the two hours before. Last run {fmtET(new Date(replay.ranAt))}; days {replay.firstDay ?? "none"} to{" "}
+        {replay.lastDay ?? "none"}; {replay.scored} of {replay.views} looks at {replay.markets} markets scored.
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Chance from</th>
+              <th className="num">Brier score (lower is better)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>The market&apos;s price</td><td className="num">{b(replay.brier.market)}</td></tr>
+            <tr><td>First version of the estimate (as it ran December 9 to 14)</td><td className="num">{b(replay.brier.first)}</td></tr>
+            <tr><td>Second version (current)</td><td className="num">{b(replay.brier.second)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Calls it would have made</th>
+              <th className="num">Calls</th>
+              <th className="num">Won</th>
+              <th className="num">Staked</th>
+              <th className="num">Fees</th>
+              <th className="num">Result after fees</th>
+            </tr>
+          </thead>
+          <tbody>
+            {line("First version", replay.calls.first)}
+            {line("Second version", replay.calls.second)}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        {replay.secondBeatsMarket
+          ? "The second version beats the market's prices here (a lower Brier score, and its calls made money after fees). Calls stay stopped until the owner turns them on."
+          : "The second version does not beat the market's prices here yet, so weather calls stay stopped."}{" "}
+        The Brier score is the average squared miss of a chance against what happened. Fee terms are the ones logged now.
       </p>
     </>
   );

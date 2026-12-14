@@ -368,10 +368,13 @@ export default async function SettingsPage() {
             and its published track record.
           </li>
           <li>
-            Weather: daily high and low temperature markets against the National Weather Service forecast for the same
-            station. The spread around a forecast is measured from this tool&apos;s own log of forecasts against the
-            readings later reported; no call is made until {WEATHER_RULES.minHistory} station-days are on record, once
-            the day has begun at the station, or more than {WEATHER_RULES.maxLeadHours} hours ahead.
+            Weather: daily high and low temperature markets. The forecast is the average of the National Weather Service
+            forecast and the ensemble&apos;s middle value for the station; it is moved by the station&apos;s own average
+            past miss (pulled toward zero while the station has few days on record), and the spread around it comes
+            from every station&apos;s past misses. No estimate until the station has{" "}
+            {WEATHER_RULES.estimate.minStationDays} days of its own and {WEATHER_RULES.estimate.minAllDays} station-days
+            are on record; no call once the day has begun at the station, or more than {WEATHER_RULES.maxLeadHours} hours
+            ahead. The Scoreboard shows a daily replay of the estimate against the market&apos;s prices.
             {WEATHER_RULES.makeCalls ? null : (
               <>
                 {" "}

@@ -23,6 +23,21 @@ export const WEATHER_RULES = {
    * (highs and lows are measured separately, all stations together).
    */
   minHistory: 150,
+  /**
+   * The estimate (second version, 2026-12-14; see src/desks/data/weatherModel.ts):
+   * the forecast is the average of the Weather Service forecast and the
+   * ensemble's middle value; each station's own lean is its average past miss,
+   * pulled toward zero as if it had `leanPriorDays` more days of no miss; the
+   * spread is every station's misses with its own lean taken out.
+   */
+  estimate: {
+    version: "wx.v2",
+    leanPriorDays: 5,
+    /** Days of this station's own misses needed before it gets an estimate. */
+    minStationDays: 7,
+    /** Misses on record, all stations together, needed for the spread. */
+    minAllDays: 150,
+  },
   /** Past misses are measured on the forecast as it stood the same number of hours before its day began. */
   errorLead: "same whole hours before local midnight",
   /** Calls are made only for days that have not begun (station local time), and begin within this many hours. */

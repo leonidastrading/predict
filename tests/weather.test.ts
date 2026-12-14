@@ -7,7 +7,6 @@ process.env.DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://predict:predict@localhost:5432/predict_test";
 
 const { closePool, ensureMigrated, getPool, q, resetForTests } = await import("@/lib/db");
-const { saveCatalogue } = await import("@/lib/store");
 const { DEFAULT_SETTINGS } = await import("@/lib/settings");
 const { saveActual, saveForecast } = await import("@/lib/forecasts");
 const { buildLedger } = await import("@/lib/ledger");
@@ -17,6 +16,8 @@ const { dayStart, durationHours, localDay, parseClimateReport, parseGridTemps, p
 const { CALLS_STOPPED, loadWeatherMarkets, scanWeather, weatherErrors, weatherTermsFor } = await import("@/desks/data/weather");
 const { WEATHER_RULES } = await import("@/desks/data/weatherRules");
 const { setLiveReaderForTests } = await import("@/desks/single");
+const { replayWeather } = await import("@/desks/data/weatherReplay");
+const { saveCatalogue, saveResolution, saveSnapshots } = await import("@/lib/store");
 import type { WeatherMarket, WeatherState } from "@/desks/data/weather";
 import type { LiveBooks, Target } from "@/desks/single";
 import type { CatalogueRecord, Snapshot } from "@/venues/types";
@@ -150,11 +151,19 @@ const record = (m: WeatherMarket): CatalogueRecord => ({
 });
 
 /** Log a forecast and, optionally, its reading, as if seen `leadHours` before the day began. */
-async function logDay(kind: "tmax" | "tmin", day: string, forecastF: number, actualF: number | null, leadHours: number, station = "KNYC") {
+async function logDay(kind: "tmax" | "tmin", day: string, forecastF: number, actualF: number | null, leadHours: number, station = "KNYC", ensMeanF: number | null = forecastF) {
   const start = dayStart(day, "America/New_York");
+  const seen = new Date(start.getTime() - leadHours * 3600_000);
   const { row } = await saveForecast({ source: "nws.grid", subject: `wx.${kind}:${station}:${day}`, value: forecastF, unit: "degrees Fahrenheit", detail: { station, dayStart: start.toISOString() }, url: null, sourceTime: null });
+  const ids = [row.id];
+  if (ensMeanF !== null) {
+    // 51 runs around the mean, as the ensemble reports them.
+    const members = Array.from({ length: 51 }, (_, i) => ensMeanF + ((i % 3) - 1));
+    const e = await saveForecast({ source: "openmeteo.ensemble", subject: `wx.${kind}:${station}:${day}`, value: ensMeanF, unit: "degrees Fahrenheit (ensemble mean)", detail: { station, members }, url: null, sourceTime: null });
+    ids.push(e.row.id);
+  }
   await getPool().query("ALTER TABLE forecasts DISABLE TRIGGER forecasts_append_only");
-  await getPool().query("UPDATE forecasts SET first_seen_at = $2 WHERE id = $1", [row.id, new Date(start.getTime() - leadHours * 3600_000)]);
+  await getPool().query("UPDATE forecasts SET first_seen_at = $2 WHERE id = ANY($1::bigint[])", [ids, seen]);
   await getPool().query("ALTER TABLE forecasts ENABLE TRIGGER forecasts_append_only");
   if (actualF !== null) {
     const a = await saveActual({ source: "nws.cli", subject: `wx.${kind}:${station}:${day}`, value: actualF, unit: "degrees Fahrenheit", detail: {}, url: null, sourceTime: null });
@@ -211,7 +220,7 @@ describe("the forecast's track record, from this tool's own log", () => {
     // No track record yet: nothing is called, and the reason says so.
     const first = await scan();
     expect(first.calls).toBe(0);
-    expect(first.noCall).toEqual({ [`still building the forecast's track record (${WEATHER_RULES.minHistory} station-days needed)`]: 2 });
+    expect(first.noCall).toEqual({ [`still building the forecast's track record (${WEATHER_RULES.estimate.minAllDays} station-days needed)`]: 2 });
     expect(first.trackRecord).toEqual({ tmax: 0, tmin: 0 });
 
     // 160 past station-days: the forecast was right within a degree most of the time.
@@ -230,11 +239,13 @@ describe("the forecast's track record, from this tool's own log", () => {
     expect(k).toMatchObject({ desk: "data.weather", side: "yes", yesBid: 0.1, yesAsk: 0.12 });
     expect(k.ourProbYes).toBeCloseTo((96 + 1) / 162, 3);
     expect(k.reasons).toMatch(/pays YES if the high temperature at New York City, Central Park on 2026-12-02 is 44°F to 45°F, as reported by The Weather Company/);
-    expect(k.reasons).toMatch(/forecast for that station put the high at about 45°F, 4 hours before the day begins there/);
+    expect(k.reasons).toMatch(/4 hours before the day begins there, the National Weather Service's forecast put the high at about 45°F and the ensemble's middle value at about 45°F/);
+    expect(k.reasons).toMatch(/Over the 160 days this tool has logged for this station, that average ran about right on average/);
     expect(k.reasons).toMatch(/in 96 of 160 cases/);
     expect(k.reasons).toMatch(/can differ by a degree from the Weather Service's own report/);
     expect(k.reasons).not.toContain("~");
-    expect(k.extra).toMatchObject({ station: "KNYC", kind: "tmax", day: "2026-12-02", leadHours: 4, hits: 96, stationDays: 160 });
+    expect(k.extra).toMatchObject({ station: "KNYC", kind: "tmax", day: "2026-12-02", leadHours: 4, hits: 96, stationDays: 160, allStationDays: 160, method: "wx.v2", stationLean: 0 });
+    expect(k.sources.map((x) => x.title)).toEqual(expect.arrayContaining([expect.stringMatching(/^Open-Meteo ensemble/), expect.stringMatching(/^National Weather Service forecast/)]));
     expect(l.calls.find((c) => c.venue === "polyus")!.reasons).not.toMatch(/Weather Company/);
     for (const c of l.calls) for (const s of c.sources) expect(new Date(s.firstSeenAt).getTime()).toBeLessThanOrEqual(c.madeAt.getTime());
   });
@@ -255,6 +266,35 @@ describe("the forecast's track record, from this tool's own log", () => {
     expect(scan.estimated).toBe(1);
     expect(scan.calls).toBe(0);
     expect(scan.noCall).toEqual({ [CALLS_STOPPED]: 1 });
+    expect(await q("SELECT 1 FROM calls")).toHaveLength(0);
+  });
+
+  it("replays the estimate on settled markets with only what was known at each look, and scores it against the market", async () => {
+    const K = kalshi();
+    await saveCatalogue([record(K)], policy);
+    const misses = [0, 0, 0, 1, -1, 0, 1, -1, 2, -2];
+    for (let i = 0; i < 160; i++) {
+      const day = new Date(Date.parse("2026-06-01T00:00:00Z") + i * 86_400_000).toISOString().slice(0, 10);
+      await logDay("tmax", day, 70, 70 + misses[i % misses.length]!, 30);
+    }
+    // December 2: forecast 44.6 seen 30 hours ahead; the reading (44) is logged the next day.
+    await logDay("tmax", "2026-12-02", 44.6, 44, 30);
+    const start = dayStart("2026-12-02", "America/New_York").getTime();
+    const t = { venue: "kalshi" as const, marketId: K.marketId };
+    // The book an hour before the 24-hour look says about 11 cents; the one after it (50 cents) must not be used.
+    await saveSnapshots([snap(t, 0.1, 0.12, new Date(start - 25 * 3600_000)), snap(t, 0.5, 0.52, new Date(start - 23 * 3600_000))]);
+    await saveResolution({ venue: "kalshi", marketId: K.marketId, outcome: "yes", settlementValue: 1, resolvedAt: new Date(start + 40 * 3600_000).toISOString(), source: "test", venueStatus: "finalized", raw: {} });
+
+    const r = await replayWeather(new Date("2026-12-05T00:00:00Z"));
+    expect(r).toMatchObject({ markets: 1, views: 2, scored: 1, noBook: 1, firstDay: "2026-12-02", lastDay: "2026-12-02", estimate: "wx.v2" });
+    expect(r.brier.market).toBeCloseTo((1 - 0.11) ** 2, 4);
+    expect(r.brier.second).toBeCloseTo((1 - 97 / 162) ** 2, 4);
+    // The first version averaged in the raw share of ensemble runs in the range (2 of 3 run values land in 44-45).
+    expect(r.brier.first).toBeCloseTo((1 - (97 / 162 + 35 / 53) / 2) ** 2, 4);
+    // Both would have bought YES at 12 cents (500 shown), and it paid: 500 - 60 - the fee.
+    expect(r.calls.second).toMatchObject({ calls: 1, won: 1, staked: 60 });
+    expect(r.calls.second.pnl).toBeCloseTo(500 - 60 - r.calls.second.fees, 2);
+    expect(r.secondBeatsMarket).toBe(true);
     expect(await q("SELECT 1 FROM calls")).toHaveLength(0);
   });
 

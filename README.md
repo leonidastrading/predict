@@ -157,6 +157,7 @@ refuses unregistered callers from shared addresses.
 | `data` | 30 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
 | `weather` | 30 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 30 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
+| `weather-replay` | hourly | Replays the weather estimate on settled markets and scores it against the market's prices (no calls). |
 
 All jobs start together, on the hour and at half past (the hourly ones on the hour), so the
 database sleeps between runs instead of staying awake all day. A timer such as "read at most
@@ -198,6 +199,17 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     Forecasts and readings are still logged and estimates still worked out;
     no call is written until a rebuilt estimate beats the market's prices on
     the days already logged and the owner turns calls back on.
+    The estimate's second version (`src/desks/data/weatherModel.ts`, Dec 14):
+    the forecast is the average of the Weather Service forecast and the
+    ensemble's middle value (the raw share of ensemble runs is no longer
+    used); each station's own lean is its average past miss, pulled toward
+    zero while it has few days; the spread is all stations' misses with each
+    station's lean taken out. Needs 7 days of the station's own record and
+    150 station-days in all. The replay (`src/desks/data/weatherReplay.ts`,
+    Scoreboard) reruns both versions on every settled weather market at 24
+    and 12 hours before the day, with only what was known then, and scores
+    them against the market's own prices (Brier score, and the paper calls
+    each would have made, after fees).
   - `data.inflation`, `data.jobs`, `data.gdp`: public forecasts against the
     market (`src/desks/data`). `terms.ts` reads what each market needs from the
     venue's own fields with strict patterns and skips, with the reason, anything
