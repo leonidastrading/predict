@@ -15,8 +15,8 @@ import type { Level, Snapshot } from "@/venues/types";
 //
 // For every settled weather market, at a fixed number of hours before its day
 // began, it takes the estimate as it would have stood then (forecasts first
-// seen by then, readings logged by then), and the last order book read in the
-// two hours before. Nothing logged after that moment is used, apart from the
+// seen by then, readings logged by then), and the last price logged in the
+// day before (a full book when one was read, else the list price). Nothing logged after that moment is used, apart from the
 // market's result, which is only used to score.
 //
 // Scores, on the same views for every line:
@@ -33,8 +33,12 @@ const H = 3600_000;
 export const REPLAY_RULES = {
   /** Views per market: this many hours before the day began at the station. */
   leadsHours: [24, 12],
-  /** The order book used is the last read at most this long before the view. */
-  bookWithinHours: 2,
+  /**
+   * The price used is the last one logged at most this long before the view:
+   * a full order book when one was read, otherwise the venue's list price
+   * (best bid and ask, logged whenever it changes).
+   */
+  priceWithinHours: 24,
 } as const;
 
 export interface CallScore {
@@ -76,6 +80,9 @@ interface SettledRow {
 interface BookRow {
   i: number;
   read_at: Date;
+  source: "book" | "list";
+  yes_bid_size: string | null;
+  yes_ask_size: string | null;
   yes_bid: string | null;
   yes_ask: string | null;
   yes_bids: Level[] | null;
@@ -112,20 +119,20 @@ export async function replayWeather(now: Date = new Date()): Promise<WeatherRepl
     }
   }
 
-  // The last order book read in the window before each view, in one query.
+  // The last price logged in the window before each view, in one query.
   const books = new Map<number, BookRow>();
   for (let i = 0; i < views.length; i += 2000) {
     const part = views.slice(i, i + 2000);
     const got = await q<BookRow>(
-      `SELECT x.i, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+      `SELECT x.i, s.read_at, s.source, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks, s.yes_bid_size, s.yes_ask_size
        FROM unnest($1::int[], $2::text[], $3::text[], $4::timestamptz[]) AS x(i, venue, market_id, t)
        JOIN LATERAL (
-         SELECT read_at, yes_bid, yes_ask, yes_bids, yes_asks FROM price_snapshots p
-         WHERE p.venue = x.venue AND p.market_id = x.market_id AND p.source = 'book'
+         SELECT read_at, source, yes_bid, yes_ask, yes_bids, yes_asks, yes_bid_size, yes_ask_size FROM price_snapshots p
+         WHERE p.venue = x.venue AND p.market_id = x.market_id
            AND p.read_at <= x.t AND p.read_at > x.t - make_interval(hours => $5::int)
-         ORDER BY p.read_at DESC LIMIT 1
+         ORDER BY p.read_at DESC, p.id DESC LIMIT 1
        ) s ON true`,
-      [part.map((_, n) => i + n), part.map((v) => v.row.venue), part.map((v) => v.row.market_id), part.map((v) => new Date(v.t)), REPLAY_RULES.bookWithinHours],
+      [part.map((_, n) => i + n), part.map((v) => v.row.venue), part.map((v) => v.row.market_id), part.map((v) => new Date(v.t)), REPLAY_RULES.priceWithinHours],
     );
     for (const b of got) books.set(b.i, b);
   }
@@ -202,10 +209,14 @@ export async function replayWeather(now: Date = new Date()): Promise<WeatherRepl
     if (!out.firstDay || dayText < out.firstDay) out.firstDay = dayText;
     if (!out.lastDay || dayText > out.lastDay) out.lastDay = dayText;
 
+    // A list price shows only the best bid and ask, with the size there when the venue gives it.
+    const level = (p: number | null, size: number | null): Level[] => (p !== null && size !== null && size > 0 ? [[p, size]] : []);
     const snap: Snapshot = {
-      venue: v.row.venue, marketId: v.row.market_id, readAt: new Date(b.read_at), source: "book",
+      venue: v.row.venue, marketId: v.row.market_id, readAt: new Date(b.read_at), source: b.source,
       yesBid: num(b.yes_bid), yesAsk: num(b.yes_ask), noBid: null, noAsk: null, lastPrice: null,
-      yesBidSize: null, yesAskSize: null, yesBids: b.yes_bids, yesAsks: b.yes_asks,
+      yesBidSize: num(b.yes_bid_size), yesAskSize: num(b.yes_ask_size),
+      yesBids: b.yes_bids ?? level(num(b.yes_bid), num(b.yes_bid_size)),
+      yesAsks: b.yes_asks ?? level(num(b.yes_ask), num(b.yes_ask_size)),
       volume: null, volume24h: null, openInterest: null, status: null,
     };
     const terms = fees.get(`${v.row.venue}|${v.row.market_id}`)!;

@@ -438,8 +438,8 @@ function WeatherReplayBlock({ replay }: { replay: Awaited<ReturnType<typeof late
     <>
       <p>
         {status} Every settled weather market already logged, looked at again {"24 and 12"} hours before its day began,
-        with only what was known then: the forecasts first seen by then, the readings logged by then, and the last order
-        book read in the two hours before. Last run {fmtET(new Date(replay.ranAt))}; days {replay.firstDay ?? "none"} to{" "}
+        with only what was known then: the forecasts first seen by then, the readings logged by then, and the last price
+        logged in the day before (a full order book where one was read, otherwise the venue&apos;s best bid and ask). Last run {fmtET(new Date(replay.ranAt))}; days {replay.firstDay ?? "none"} to{" "}
         {replay.lastDay ?? "none"}; {replay.scored} of {replay.views} looks at {replay.markets} markets scored.
       </p>
       <div className="table-wrap">

@@ -281,17 +281,17 @@ describe("the forecast's track record, from this tool's own log", () => {
     await logDay("tmax", "2026-12-02", 44.6, 44, 30);
     const start = dayStart("2026-12-02", "America/New_York").getTime();
     const t = { venue: "kalshi" as const, marketId: K.marketId };
-    // The book an hour before the 24-hour look says about 11 cents; the one after it (50 cents) must not be used.
+    // The book an hour before the 24-hour look says about 11 cents; the one after it (51 cents) is used only by the 12-hour look.
     await saveSnapshots([snap(t, 0.1, 0.12, new Date(start - 25 * 3600_000)), snap(t, 0.5, 0.52, new Date(start - 23 * 3600_000))]);
     await saveResolution({ venue: "kalshi", marketId: K.marketId, outcome: "yes", settlementValue: 1, resolvedAt: new Date(start + 40 * 3600_000).toISOString(), source: "test", venueStatus: "finalized", raw: {} });
 
     const r = await replayWeather(new Date("2026-12-05T00:00:00Z"));
-    expect(r).toMatchObject({ markets: 1, views: 2, scored: 1, noBook: 1, firstDay: "2026-12-02", lastDay: "2026-12-02", estimate: "wx.v2" });
-    expect(r.brier.market).toBeCloseTo((1 - 0.11) ** 2, 4);
+    expect(r).toMatchObject({ markets: 1, views: 2, scored: 2, noBook: 0, firstDay: "2026-12-02", lastDay: "2026-12-02", estimate: "wx.v2" });
+    expect(r.brier.market).toBeCloseTo(((1 - 0.11) ** 2 + (1 - 0.51) ** 2) / 2, 4);
     expect(r.brier.second).toBeCloseTo((1 - 97 / 162) ** 2, 4);
     // The first version averaged in the raw share of ensemble runs in the range (2 of 3 run values land in 44-45).
     expect(r.brier.first).toBeCloseTo((1 - (97 / 162 + 35 / 53) / 2) ** 2, 4);
-    // Both would have bought YES at 12 cents (500 shown), and it paid: 500 - 60 - the fee.
+    // Both would have bought YES at 12 cents (500 shown) at the earlier look, once per market, and it paid: 500 - 60 - the fee.
     expect(r.calls.second).toMatchObject({ calls: 1, won: 1, staked: 60 });
     expect(r.calls.second.pnl).toBeCloseTo(500 - 60 - r.calls.second.fees, 2);
     expect(r.secondBeatsMarket).toBe(true);
