@@ -537,6 +537,12 @@ describe("selling early, after the fact", () => {
     expect(c.bestExit!.pnl).toBeGreaterThan(0);
     expect(c.worstExit).toMatchObject({ bid: 0.2 });
     expect(c.worstExit!.pnl).toBeLessThan(0);
+    // The market has closed, so its moments are kept and the next read gives the same answer from the cache.
+    expect(await q("SELECT call_id FROM exit_cache")).toEqual([{ call_id: String(made.ids[0]) }]);
+    const again = (await buildLedger({ exits: true })).calls.find((x) => x.id === made.ids[0])!;
+    expect(again.bestExit).toEqual(c.bestExit);
+    expect(again.worstExit).toEqual(c.worstExit);
+    expect(again.takeProfit).toEqual(c.takeProfit);
 
     const { loadExitSnapshots } = await import("@/lib/ledger");
     const { exitDays } = await import("@/rules/measures");

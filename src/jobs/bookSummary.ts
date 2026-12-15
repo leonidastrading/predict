@@ -1,11 +1,12 @@
 import { q } from "@/lib/db";
-import { buildLedger, type Position } from "@/lib/ledger";
+import { buildLedger, loadExitExtremes, type Position } from "@/lib/ledger";
 import { logLine, clipText } from "@/lib/log";
 import { runJob, type JobContext, type JobResult } from "@/jobs/runner";
 
 // Every hour: one log line with the paper book split by desk and category,
 // settled and open, so the book can be reviewed from the platform logs
 // without signing in. Read-only: it writes no call and changes no result.
+// It also fills the display cache for "if sold early" (exit_cache).
 
 export const BOOK_SUMMARY_JOB = "book.summary";
 
@@ -129,6 +130,8 @@ export async function bookSummaryJob(ctx: JobContext): Promise<JobResult> {
   }));
   logLine({ bookSummary: { totals: l.totals, book: s.byDesk, byDeskCategory: s.byDeskCategory, settledByDay: s.settledByDay, desks } });
   logLine({ bookOpen: s.open });
+  // Keeps the "if sold early" cache filled, so the Calls page reads only calls on open markets.
+  await loadExitExtremes();
   return { outcome: "done", processed: l.positions.length, note: `${l.positions.length} position(s) summarised in the logs` };
 }
 

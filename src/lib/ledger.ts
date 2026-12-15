@@ -809,11 +809,23 @@ const toExitSnapshot = (r: ExitRow): ExitSnapshot | null =>
 
 /** For every first call with a fill: its best and worst logged moment to sell, after the call and before the close. */
 export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<number, ExitExtremes>> {
-  // "best"/"worst": the highest and lowest bid (earliest on a tie); "tp": the first price at or above the take-profit threshold.
+  const tpAt = MEASURE_RULES.takeProfit.at;
+  const out = new Map<number, ExitExtremes>();
+  // Calls whose window has ended are read from the cache: their moments can no longer change.
+  const cached = await q<{ call_id: string; best: ExitSnapshot | null; worst: ExitSnapshot | null; take_profit: ExitSnapshot | null }>(
+    `SELECT call_id, best, worst, take_profit FROM exit_cache WHERE take_profit_at = $1`,
+    [tpAt],
+  );
+  const revive = (x: ExitSnapshot | null): ExitSnapshot | null => (x ? { ...x, readAt: new Date(x.readAt) } : null);
+  for (const r of cached) out.set(Number(r.call_id), { best: revive(r.best), worst: revive(r.worst), takeProfit: revive(r.take_profit) });
+
+  // The rest are read from the snapshots. "best"/"worst": the highest and lowest bid (earliest on a tie);
+  // "tp": the first price at or above the take-profit threshold.
+  const todo = `${EXIT_WINDOW} AND NOT EXISTS (SELECT 1 FROM exit_cache x WHERE x.call_id = c.id AND x.take_profit_at = $2)`;
   const pick = (which: "best" | "worst" | "tp") =>
-    q<ExitRow>(
-      `WITH w AS (${EXIT_WINDOW})
-       SELECT w.id, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+    q<ExitRow & { end_at: Date }>(
+      `WITH w AS (${todo})
+       SELECT w.id, w.end_at, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
        FROM w
        LEFT JOIN LATERAL (
          SELECT s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
@@ -825,20 +837,43 @@ export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<num
          ORDER BY ${which === "tp" ? "" : `${SIDE_BID_SQL} ${which === "best" ? "DESC" : "ASC"}, `}s.read_at ASC
          LIMIT 1
        ) s ON true`,
-      which === "tp" ? [asOf, MEASURE_RULES.takeProfit.at] : [asOf],
+      [asOf, tpAt],
     );
   const t0 = Date.now();
   const [best, worst, tp] = await Promise.all([pick("best"), pick("worst"), pick("tp")]);
-  logLine({ exitLoader: { calls: best.length, ms: Date.now() - t0 } });
-  const out = new Map<number, ExitExtremes>();
+  const fresh = new Map<number, ExitExtremes>();
+  const ended = new Set<number>();
   const get = (id: string) => {
-    const e = out.get(Number(id)) ?? { best: null, worst: null, takeProfit: null };
-    out.set(Number(id), e);
+    const e = fresh.get(Number(id)) ?? { best: null, worst: null, takeProfit: null };
+    fresh.set(Number(id), e);
     return e;
   };
-  for (const r of best) get(r.id).best = toExitSnapshot(r);
+  for (const r of best) {
+    get(r.id).best = toExitSnapshot(r);
+    if (new Date(r.end_at).getTime() < asOf.getTime()) ended.add(Number(r.id));
+  }
   for (const r of worst) get(r.id).worst = toExitSnapshot(r);
   for (const r of tp) get(r.id).takeProfit = toExitSnapshot(r);
+  for (const [id, e] of fresh) out.set(id, e);
+  // Keep the ended ones, so the next page load does not read them again.
+  const keep = [...ended].map((id) => [id, fresh.get(id)!] as const);
+  if (keep.length) {
+    await q(
+      `INSERT INTO exit_cache (call_id, take_profit_at, best, worst, take_profit)
+       SELECT x.id, $1, x.best, x.worst, x.tp
+       FROM unnest($2::bigint[], $3::jsonb[], $4::jsonb[], $5::jsonb[]) AS x(id, best, worst, tp)
+       ON CONFLICT (call_id) DO UPDATE SET take_profit_at = EXCLUDED.take_profit_at, best = EXCLUDED.best,
+         worst = EXCLUDED.worst, take_profit = EXCLUDED.take_profit, computed_at = now()`,
+      [
+        tpAt,
+        keep.map(([id]) => id),
+        keep.map(([, e]) => (e.best ? JSON.stringify(e.best) : null)),
+        keep.map(([, e]) => (e.worst ? JSON.stringify(e.worst) : null)),
+        keep.map(([, e]) => (e.takeProfit ? JSON.stringify(e.takeProfit) : null)),
+      ],
+    );
+  }
+  logLine({ exitLoader: { calls: out.size, cached: cached.length, read: fresh.size, keptNow: keep.length, ms: Date.now() - t0 } });
   return out;
 }
 

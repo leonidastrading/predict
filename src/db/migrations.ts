@@ -540,4 +540,23 @@ CREATE TABLE news_queue (
 CREATE INDEX news_queue_stage ON news_queue (stage, queued_at);
 `,
   },
+  {
+    version: 8,
+    name: "exit-cache",
+    sql: `
+-- Display cache for "if sold early" on the Calls page: each first call's best,
+-- worst and take-profit selling moments, read from price_snapshots. Kept only
+-- once the call's window has ended (the market closed or a result was seen),
+-- when those moments can no longer change. Never used to make or score a
+-- call; deleting a row only means it is read again from the snapshots.
+CREATE TABLE exit_cache (
+  call_id bigint PRIMARY KEY REFERENCES calls(id),
+  take_profit_at numeric(8,6) NOT NULL,
+  best jsonb,
+  worst jsonb,
+  take_profit jsonb,
+  computed_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+  },
 ];
