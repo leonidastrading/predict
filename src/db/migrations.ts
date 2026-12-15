@@ -559,4 +559,17 @@ CREATE TABLE exit_cache (
 );
 `,
   },
+  {
+    version: 9,
+    name: "exit-cache-running",
+    sql: `
+-- The "if sold early" display cache also keeps calls on markets still open:
+-- their best, worst and take-profit moments so far, read up to "through".
+-- The next read only looks at snapshots after "through" and keeps the better
+-- of the two, which gives the same answer as reading everything again.
+-- Rows already there were kept only once the window had ended: final.
+ALTER TABLE exit_cache ADD COLUMN final boolean NOT NULL DEFAULT true;
+ALTER TABLE exit_cache ADD COLUMN through timestamptz;
+`,
+  },
 ];

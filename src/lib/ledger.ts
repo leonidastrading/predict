@@ -811,27 +811,39 @@ const toExitSnapshot = (r: ExitRow): ExitSnapshot | null =>
 export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<number, ExitExtremes>> {
   const tpAt = MEASURE_RULES.takeProfit.at;
   const out = new Map<number, ExitExtremes>();
-  // Calls whose window has ended are read from the cache: their moments can no longer change.
-  const cached = await q<{ call_id: string; best: ExitSnapshot | null; worst: ExitSnapshot | null; take_profit: ExitSnapshot | null }>(
-    `SELECT call_id, best, worst, take_profit FROM exit_cache WHERE take_profit_at = $1`,
-    [tpAt],
-  );
   const revive = (x: ExitSnapshot | null): ExitSnapshot | null => (x ? { ...x, readAt: new Date(x.readAt) } : null);
-  for (const r of cached) out.set(Number(r.call_id), { best: revive(r.best), worst: revive(r.worst), takeProfit: revive(r.take_profit) });
+  const cached = await q<{
+    call_id: string;
+    best: ExitSnapshot | null;
+    worst: ExitSnapshot | null;
+    take_profit: ExitSnapshot | null;
+    final: boolean;
+  }>(`SELECT call_id, best, worst, take_profit, final FROM exit_cache WHERE take_profit_at = $1`, [tpAt]);
+  // Calls whose window has ended: their moments can no longer change.
+  // Calls on markets still open: their moments so far, combined below with any later snapshot.
+  const sofar = new Map<number, ExitExtremes>();
+  for (const r of cached) {
+    const e = { best: revive(r.best), worst: revive(r.worst), takeProfit: revive(r.take_profit) };
+    if (r.final) out.set(Number(r.call_id), e);
+    else sofar.set(Number(r.call_id), e);
+  }
 
-  // The rest are read from the snapshots. "best"/"worst": the highest and lowest bid (earliest on a tie);
-  // "tp": the first price at or above the take-profit threshold.
-  const todo = `${EXIT_WINDOW} AND NOT EXISTS (SELECT 1 FROM exit_cache x WHERE x.call_id = c.id AND x.take_profit_at = $2)`;
+  // The rest are read from the snapshots, only after what the cache already covers.
+  // "best"/"worst": the highest and lowest bid (earliest on a tie); "tp": the first price at or above the take-profit threshold.
+  const todo = `
+    SELECT w0.*, GREATEST(w0.made_at, COALESCE(x.through, w0.made_at)) AS from_at
+    FROM (${EXIT_WINDOW} AND NOT EXISTS (SELECT 1 FROM exit_cache f WHERE f.call_id = c.id AND f.take_profit_at = $2 AND f.final)) w0
+    LEFT JOIN exit_cache x ON x.call_id = w0.id AND x.take_profit_at = $2`;
   const pick = (which: "best" | "worst" | "tp") =>
-    q<ExitRow & { end_at: Date }>(
+    q<ExitRow & { end_at: Date; side: "yes" | "no" }>(
       `WITH w AS (${todo})
-       SELECT w.id, w.end_at, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
+       SELECT w.id, w.end_at, w.side, s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
        FROM w
        LEFT JOIN LATERAL (
          SELECT s.read_at, s.yes_bid, s.yes_ask, s.yes_bids, s.yes_asks
          FROM price_snapshots s
          WHERE s.venue = w.venue AND s.market_id = w.market_id
-           AND s.read_at > w.made_at AND s.read_at <= w.end_at
+           AND s.read_at > w.from_at AND s.read_at <= w.end_at
            AND ${SIDE_BID_SQL} > 0 AND ${SIDE_BID_SQL} < 1
            ${which === "tp" ? `AND ${SIDE_BID_SQL} >= $2` : ""}
          ORDER BY ${which === "tp" ? "" : `${SIDE_BID_SQL} ${which === "best" ? "DESC" : "ASC"}, `}s.read_at ASC
@@ -841,41 +853,75 @@ export async function loadExitExtremes(asOf: Date = new Date()): Promise<Map<num
     );
   const t0 = Date.now();
   const [best, worst, tp] = await Promise.all([pick("best"), pick("worst"), pick("tp")]);
+  const sideOf = new Map<number, "yes" | "no">();
+  const endOf = new Map<number, number>();
+  for (const r of best) {
+    sideOf.set(Number(r.id), r.side);
+    endOf.set(Number(r.id), new Date(r.end_at).getTime());
+  }
+  const bidOf = (id: number, x: ExitSnapshot) => (sideOf.get(id) === "yes" ? x.yesBid : x.yesAsk === null ? null : 1 - x.yesAsk) ?? 0;
   const fresh = new Map<number, ExitExtremes>();
-  const ended = new Set<number>();
-  const get = (id: string) => {
-    const e = fresh.get(Number(id)) ?? { best: null, worst: null, takeProfit: null };
-    fresh.set(Number(id), e);
+  const get = (id: number) => {
+    let e = fresh.get(id);
+    if (!e) {
+      const prior = sofar.get(id);
+      e = prior ? { ...prior } : { best: null, worst: null, takeProfit: null };
+      fresh.set(id, e);
+    }
     return e;
   };
+  // A later snapshot replaces the one so far only when strictly better (or worse): earliest on a tie, as one full read gives.
   for (const r of best) {
-    get(r.id).best = toExitSnapshot(r);
-    if (new Date(r.end_at).getTime() < asOf.getTime()) ended.add(Number(r.id));
+    const id = Number(r.id);
+    const e = get(id);
+    const x = toExitSnapshot(r);
+    if (x && (!e.best || bidOf(id, x) > bidOf(id, e.best))) e.best = x;
   }
-  for (const r of worst) get(r.id).worst = toExitSnapshot(r);
-  for (const r of tp) get(r.id).takeProfit = toExitSnapshot(r);
+  for (const r of worst) {
+    const id = Number(r.id);
+    const e = get(id);
+    const x = toExitSnapshot(r);
+    if (x && (!e.worst || bidOf(id, x) < bidOf(id, e.worst))) e.worst = x;
+  }
+  for (const r of tp) {
+    const id = Number(r.id);
+    const e = get(id);
+    const x = toExitSnapshot(r);
+    if (x && !e.takeProfit) e.takeProfit = x;
+  }
   for (const [id, e] of fresh) out.set(id, e);
-  // Keep the ended ones, so the next page load does not read them again.
-  const keep = [...ended].map((id) => [id, fresh.get(id)!] as const);
+
+  // Keep every one: ended ones for good, open ones up to a little before now (a snapshot is
+  // written a few minutes after it is read, so the next read looks again at the last stretch).
+  const through = new Date(asOf.getTime() - EXIT_CACHE_OVERLAP_MS);
+  const keep = [...fresh].map(([id, e]) => ({ id, e, final: (endOf.get(id) ?? asOf.getTime()) < asOf.getTime() }));
   if (keep.length) {
     await q(
-      `INSERT INTO exit_cache (call_id, take_profit_at, best, worst, take_profit)
-       SELECT x.id, $1, x.best, x.worst, x.tp
-       FROM unnest($2::bigint[], $3::jsonb[], $4::jsonb[], $5::jsonb[]) AS x(id, best, worst, tp)
+      `INSERT INTO exit_cache (call_id, take_profit_at, best, worst, take_profit, final, through)
+       SELECT x.id, $1, x.best, x.worst, x.tp, x.final, CASE WHEN x.final THEN NULL ELSE $7::timestamptz END
+       FROM unnest($2::bigint[], $3::jsonb[], $4::jsonb[], $5::jsonb[], $6::boolean[]) AS x(id, best, worst, tp, final)
        ON CONFLICT (call_id) DO UPDATE SET take_profit_at = EXCLUDED.take_profit_at, best = EXCLUDED.best,
-         worst = EXCLUDED.worst, take_profit = EXCLUDED.take_profit, computed_at = now()`,
+         worst = EXCLUDED.worst, take_profit = EXCLUDED.take_profit, final = EXCLUDED.final, through = EXCLUDED.through,
+         computed_at = now()`,
       [
         tpAt,
-        keep.map(([id]) => id),
-        keep.map(([, e]) => (e.best ? JSON.stringify(e.best) : null)),
-        keep.map(([, e]) => (e.worst ? JSON.stringify(e.worst) : null)),
-        keep.map(([, e]) => (e.takeProfit ? JSON.stringify(e.takeProfit) : null)),
+        keep.map((k) => k.id),
+        keep.map((k) => (k.e.best ? JSON.stringify(k.e.best) : null)),
+        keep.map((k) => (k.e.worst ? JSON.stringify(k.e.worst) : null)),
+        keep.map((k) => (k.e.takeProfit ? JSON.stringify(k.e.takeProfit) : null)),
+        keep.map((k) => k.final),
+        through,
       ],
     );
   }
-  logLine({ exitLoader: { calls: out.size, cached: cached.length, read: fresh.size, keptNow: keep.length, ms: Date.now() - t0 } });
+  logLine({
+    exitLoader: { calls: out.size, final: out.size - fresh.size, read: fresh.size, keptFinal: keep.filter((k) => k.final).length, ms: Date.now() - t0 },
+  });
   return out;
 }
+
+/** How far back the next read looks again, past what the cache says it covers. */
+const EXIT_CACHE_OVERLAP_MS = 15 * 60_000;
 
 /** Every logged price for one call's market after the call and before the close, oldest first (for the call's own page). */
 export async function loadExitSnapshots(callId: number, asOf: Date = new Date()): Promise<ExitSnapshot[]> {

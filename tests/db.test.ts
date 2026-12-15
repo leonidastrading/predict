@@ -564,6 +564,37 @@ describe("selling early, after the fact", () => {
   });
 });
 
+describe("selling early on a market still open", () => {
+  it("keeps the moments so far and adds later snapshots, with the same answer as reading everything again", async () => {
+    const made = await makeCall({ marketId: "exit-open", desk: "news" }); // YES bought at 15:00 UTC Dec 1
+    await getPool().query("UPDATE markets SET close_time = now() + interval '30 days' WHERE market_id = 'exit-open'");
+    const book = (at: Date, bid: number) => ({
+      ...bookSnap("polyus", "exit-open", at),
+      yesBid: bid, yesAsk: bid + 0.02, yesBids: [[bid, 500]] as [number, number][], yesAsks: [[bid + 0.02, 500]] as [number, number][],
+    });
+    await saveSnapshots([book(new Date("2026-12-02T18:00:00Z"), 0.9), book(new Date("2026-12-03T18:00:00Z"), 0.2)]);
+    const first = (await buildLedger({ exits: true })).calls.find((x) => x.id === made.ids[0])!;
+    expect(first.bestExit).toMatchObject({ bid: 0.9 });
+    const [row] = await q<{ final: boolean; through: Date | null }>("SELECT final, through FROM exit_cache WHERE call_id = $1", [made.ids[0]]);
+    expect(row).toMatchObject({ final: false });
+    expect(row!.through).not.toBeNull();
+
+    // Later prices: one better, one worse, one equal to the best so far (the earlier one stays).
+    const soon = Date.now() - 60_000;
+    await saveSnapshots([book(new Date(soon - 2000), 0.9), book(new Date(soon - 1000), 0.95), book(new Date(soon), 0.1)]);
+    const second = (await buildLedger({ exits: true })).calls.find((x) => x.id === made.ids[0])!;
+    expect(second.bestExit).toMatchObject({ bid: 0.95 });
+    expect(second.worstExit).toMatchObject({ bid: 0.1 });
+    expect(second.takeProfit!.exit.at.toISOString()).toBe("2026-12-02T18:00:00.000Z");
+
+    await getPool().query("DELETE FROM exit_cache");
+    const full = (await buildLedger({ exits: true })).calls.find((x) => x.id === made.ids[0])!;
+    expect(second.bestExit).toEqual(full.bestExit);
+    expect(second.worstExit).toEqual(full.worstExit);
+    expect(second.takeProfit).toEqual(full.takeProfit);
+  });
+});
+
 describe("RSS feed of the calls", () => {
   it("lists our own first calls and their results, newest first, with the baselines left out unless asked", async () => {
     const { FEED_DEFAULTS, feedItems, renderRss } = await import("@/lib/feed");
