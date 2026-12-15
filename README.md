@@ -158,6 +158,7 @@ refuses unregistered callers from shared addresses.
 | `weather` | 30 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 30 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
 | `weather-replay` | hourly | Replays the weather estimate on settled markets and scores it against the market's prices (no calls). |
+| `book-summary` | hourly | Writes the paper book split by desk and category, settled and open, to the logs (read-only). |
 
 All jobs start together, on the hour and at half past (the hourly ones on the hour), so the
 database sleeps between runs instead of staying awake all day. A timer such as "read at most

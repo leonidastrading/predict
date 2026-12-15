@@ -76,6 +76,10 @@
     {
       "path": "/api/cron/weather-replay",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/book-summary",
+      "schedule": "0 * * * *"
     }
   ]
 }

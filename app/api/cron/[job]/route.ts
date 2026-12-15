@@ -18,6 +18,7 @@ import { runResolutions } from "@/jobs/resolutions";
 import type { JobRunSummary } from "@/jobs/runner";
 import { runWeather } from "@/jobs/weather";
 import { runWeatherReplay } from "@/jobs/weatherReplay";
+import { runBookSummary } from "@/jobs/bookSummary";
 
 export const dynamic = "force-dynamic";
 // A ceiling, not a target: data jobs budget 40 to 60 seconds, the AI job 150.
@@ -35,6 +36,7 @@ const JOBS: Record<string, () => Promise<JobRunSummary>> = {
   baselines: runBaselines,
   weather: runWeather,
   "weather-replay": runWeatherReplay,
+  "book-summary": runBookSummary,
   news: runNews,
   probe: runProbe,
   fees: runFees,
