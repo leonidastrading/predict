@@ -8,6 +8,10 @@ import { pct } from "@/lib/num";
 import { fmtET, timeLeft } from "@/lib/time";
 import { VENUE_LABEL } from "@/venues/types";
 import { ExitCell, TakeProfitNote, signedUsd } from "@/components/ExitCell";
+import { Pager } from "@/components/Pager";
+import { pageOf } from "@/lib/paging";
+
+const PAGE_SIZE = 100;
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +38,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (show === "closed") rows = rows.filter((c) => marketClosed(c, now));
   if (show === "open") rows = rows.filter((c) => !marketClosed(c, now));
   if (show === "unscored") rows = rows.filter((c) => !c.score.scored && c.score.reason !== "not resolved yet");
-  const total = rows.length;
-  rows = rows.slice(0, 300);
+  const info = pageOf(rows.length, one(sp.page), PAGE_SIZE);
+  rows = rows.slice(info.from ? info.from - 1 : 0, info.to);
+  const filters = { desk, show: show === "all" ? "" : show };
   // The paper book's holding from each call, marked at our side's price now (before any exit fee).
   const held = new Map<number, { contracts: number; pnl: number | null; open: boolean }>();
   const byId = new Map(ledger.calls.map((c) => [c.id, c]));
@@ -88,6 +93,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           RSS feed (calls and results)
         </a>
       </form>
+      <p className="muted small">
+        {info.total === 0 ? "No calls match." : `Calls ${info.from.toLocaleString()} to ${info.to.toLocaleString()} of ${info.total.toLocaleString()}, newest first.`}
+      </p>
+      <Pager info={info} base="/calls" params={filters} />
       <div className="table-wrap">
         <table>
           <thead>
@@ -202,8 +211,9 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
           </tbody>
         </table>
       </div>
+      <Pager info={info} base="/calls" params={filters} />
       <p className="muted small">
-        Showing {rows.length.toLocaleString()} of {total.toLocaleString()}. &quot;Ours&quot; and &quot;Market&quot; are the
+        &quot;Ours&quot; and &quot;Market&quot; are the
         probability of YES: ours, and the market&apos;s mid price at the moment of the call. &quot;Time left&quot; counts
         down to the market&apos;s close as the venue lists it now; the result can come some time after the close.
         &quot;Entry&quot; is what our side cost at the call (the average fill, else the best ask). &quot;Now&quot; is our

@@ -100,6 +100,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .note { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; background: var(--surface); }
 
 form.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0 14px; }
+nav.pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
 label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
 input, select, textarea, button {
   font: inherit; color: var(--text); background: var(--surface);
