@@ -369,7 +369,7 @@ export default async function SettingsPage() {
             {DATA_RULES.makeCalls.inflation && DATA_RULES.makeCalls.jobs ? null : (
               <>
                 {" "}
-                <strong>Inflation and jobs calls are stopped</strong> since December 16, 2026: both lost money betting
+                <strong>Inflation and jobs calls are stopped</strong> since December 15, 2026: both lost money betting
                 against the market&apos;s price (inflation: 42 calls scored, 26% right, a Brier score of 0.142 against the
                 market&apos;s 0.076). Their estimates are still worked out and logged; no new call is written until a replay
                 shows them beating the market and the owner turns them back on. Calls already made stay in the book.

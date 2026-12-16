@@ -4,7 +4,7 @@
 
 export const DATA_RULES = {
   /**
-   * Which families may write calls. Inflation and jobs stopped 2026-12-16 at
+   * Which families may write calls. Inflation and jobs stopped 2026-12-15 at
    * the owner's word: both lost money betting against the market's price
    * (inflation: 42 calls scored, 26% right, Brier 0.142 against the market's
    * 0.076). Their estimates are still made and logged; they write no call

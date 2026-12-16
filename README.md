@@ -219,7 +219,7 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     past release, unemployment from the percentiles the source publishes, GDP
     from the source's published track record. No call is made on a release day
     or after it. A market is called once per view: again only when our own
-    estimate has moved. **Inflation and jobs calls stopped on Dec 16, 2026**
+    estimate has moved. **Inflation and jobs calls stopped on Dec 15, 2026**
     (`DATA_RULES.makeCalls`), at the owner's word: both lost money betting
     against the market's price (inflation: 42 calls scored, 26% right, Brier
     0.142 against the market's 0.076). Estimates are still worked out and
