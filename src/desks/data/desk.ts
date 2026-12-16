@@ -6,7 +6,7 @@ import { OutOfTime, type GetOptions } from "@/lib/http";
 import { pct } from "@/lib/num";
 import { etDay } from "@/lib/time";
 import { probFromPercentiles, probFromTrackRecord } from "@/desks/data/model";
-import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type Indicator } from "@/desks/data/rules";
+import { DATA_RULES, FAMILY_DESK, INDICATORS, KALSHI_SERIES, POLYUS_SLUGS, type Family, type Indicator } from "@/desks/data/rules";
 import { termsFor, type MarketTerms, type TermsMarket } from "@/desks/data/terms";
 import { callCandidates, type SideChoice } from "@/desks/single";
 import { CFLMI_PAGE, fetchUnrateForecast } from "@/sources/chicagofed";
@@ -504,6 +504,12 @@ export interface ScanOutcome {
   errors: string[];
 }
 
+export const CALLS_STOPPED: Record<Family, string> = {
+  inflation: "inflation calls are stopped until a replay shows them beating the market",
+  jobs: "jobs calls are stopped until a replay shows them beating the market",
+  gdp: "GDP calls are stopped",
+};
+
 /** Look at every market the desk reads and make the calls the rules allow. */
 export async function scanData(
   markets: DataMarket[],
@@ -512,6 +518,7 @@ export async function scanData(
   hasTime: () => boolean,
   /** The clock. Calls are stamped with it, so nothing can be dated before what it was made on. */
   clock: () => Date = () => new Date(),
+  makeCalls: Record<Family, boolean> = DATA_RULES.makeCalls,
 ): Promise<ScanOutcome> {
   const now = clock();
   const out: ScanOutcome = { markets: markets.length, skippedTerms: {}, estimated: 0, looked: 0, calls: 0, repeats: 0, noCall: {}, errors: [] };
@@ -565,6 +572,10 @@ export async function scanData(
       continue;
     }
     out.estimated += 1;
+    if (!makeCalls[spec.family]) {
+      note(CALLS_STOPPED[spec.family]);
+      continue;
+    }
     candidates.push({ m, terms, est, f, d });
   }
 

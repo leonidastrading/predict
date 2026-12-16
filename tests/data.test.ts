@@ -22,7 +22,7 @@ const { parseGdpNowFeed } = await import("@/sources/gdpnow");
 const { cdfFromPercentiles, gdpNowRmse, normalCdf, probFromError, probFromPercentiles, probFromTrackRecord } = await import("@/desks/data/model");
 const { DATA_RULES } = await import("@/desks/data/rules");
 const { monthsNamed, termsFor } = await import("@/desks/data/terms");
-const { clevelandForecasts, estimate, loadDataMarkets, periodLabel, readSources, scanData } = await import("@/desks/data/desk");
+const { CALLS_STOPPED, clevelandForecasts, estimate, loadDataMarkets, periodLabel, readSources, scanData } = await import("@/desks/data/desk");
 const { chooseSide, setLiveReaderForTests, takeSide, writeSingleCall } = await import("@/desks/single");
 const { callBaselines, callMatchedRandom, baselineUniverse, drawSample, fadeSide, inRandomBand, matchSources, matchWindow, pickMatch, randomSide, tooMuchSlippage } = await import("@/desks/base/desk");
 const { BASE_DESKS, BASE_RULES } = await import("@/desks/base/rules");
@@ -311,8 +311,9 @@ describe("the data and forecasts desk", () => {
   const live = (prices: Record<string, [number, number]>) => liveAt(prices, () => new Date(clock.getTime() - 1000));
   const scan = (markets: Awaited<ReturnType<typeof loadDataMarkets>>, at = NOW, ok: Record<string, number> = okAt) => {
     clock = at;
-    return scanData(markets, ok, {}, () => true, () => at);
+    return scanData(markets, ok, {}, () => true, () => at, ALL_ON);
   };
+  const ALL_ON = { inflation: true, jobs: true, gdp: true };
 
   it("finds the markets it reads and stores each forecast once, with the track record it carried", async () => {
     const markets = await seed();
@@ -365,6 +366,17 @@ describe("the data and forecasts desk", () => {
     // The paper book holds it as a one-market position.
     expect(l.positions).toHaveLength(1);
     expect(l.desks[0]).toMatchObject({ desk: "data.inflation", baseline: false, calls: 1 });
+  });
+
+  it("writes no inflation or jobs call while those calls are stopped, but still makes the estimate", async () => {
+    const markets = await seed();
+    live({ [K.marketId]: [0.69, 0.71], [P.marketId]: [0.69, 0.71] });
+    clock = NOW;
+    const r = await scanData(markets, okAt, {}, () => true, () => NOW);
+    expect(r.calls).toBe(0);
+    expect(r.estimated).toBeGreaterThan(0);
+    expect(r.noCall[CALLS_STOPPED.inflation]).toBe(r.estimated);
+    expect(await q("SELECT id FROM calls")).toHaveLength(0);
   });
 
   it("makes one call per view, and calls again only when its own estimate has moved", async () => {

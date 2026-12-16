@@ -219,7 +219,12 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     past release, unemployment from the percentiles the source publishes, GDP
     from the source's published track record. No call is made on a release day
     or after it. A market is called once per view: again only when our own
-    estimate has moved.
+    estimate has moved. **Inflation and jobs calls stopped on Dec 16, 2026**
+    (`DATA_RULES.makeCalls`), at the owner's word: both lost money betting
+    against the market's price (inflation: 42 calls scored, 26% right, Brier
+    0.142 against the market's 0.076). Estimates are still worked out and
+    logged; no call is written until a replay shows them beating the market
+    and the owner turns them back on. Calls already made stay in the book.
   - `news`: news reaction (`src/desks/news`). The desk does not guess a
     probability from a headline. It starts from the market's own price just
     before the headline came out and moves it by a fixed step in the direction
