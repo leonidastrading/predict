@@ -57,13 +57,15 @@ interface ServiceState {
   lastTriedAt?: number;
   lastOkAt?: number;
   failed?: boolean;
+  /** Its last run was cut off by the job's time budget. */
+  cutOff?: boolean;
 }
 interface KeyedState {
   services?: Partial<Record<KeyedService, ServiceState>>;
   /** Weather station (e.g. KNYC) to its NOAA daily-summary station, or none found. */
   noaaStations?: Record<string, { cdoId: string | null; name?: string; checkedAt: number }>;
   /** Market texts searched for YouTube links: up to which version id, and the versions that mention it. */
-  youtubeTexts?: { through: number; versions: number[] };
+  youtubeTexts?: { through: number; versions: number[]; last?: number };
 }
 
 interface Outcome {
@@ -73,6 +75,16 @@ interface Outcome {
 }
 
 type Run = (key: string, opts: GetOptions, ctx: JobContext, state: KeyedState) => Promise<Outcome>;
+
+/**
+ * Longest-waiting first, but a service that ran out of time last run goes
+ * after all others: it ends the run when it is cut off again, so anywhere
+ * else it would keep the others from their turn.
+ */
+export function runOrder(services: NonNullable<KeyedState["services"]>): KeyedService[] {
+  const last = (s: KeyedService) => (services[s]?.cutOff ? Infinity : (services[s]?.lastTriedAt ?? 0));
+  return [...KEYED_ORDER].sort((a, b) => (last(a) === last(b) ? 0 : last(a) - last(b)));
+}
 
 export function isDue(s: ServiceState | undefined, everyHours: number, now: number): boolean {
   if (!s?.lastTriedAt) return true;
@@ -275,6 +287,7 @@ export async function youTubeMarkets(ctx: Pick<JobContext, "hasTime" | "saveStat
   // Texts written in the last minutes are left for next time: an older one may still be on its way in.
   const [top] = await q<{ id: string }>("SELECT id FROM market_versions WHERE first_seen_at < now() - interval '10 minutes' ORDER BY id DESC LIMIT 1");
   const last = Number(top?.id ?? 0);
+  seen.last = last;
   while (seen.through < last) {
     if (!ctx.hasTime(15_000)) throw new OutOfTime();
     const to = Math.min(last, seen.through + batch);
@@ -388,8 +401,8 @@ export async function keyedJob(ctx: JobContext): Promise<JobResult> {
   const health: HealthReport[] = [];
   const summary: Record<string, unknown> = {};
   let processed = 0;
-  // Longest-waiting first, so a slow or failing service cannot keep the others from their turn.
-  const order = [...KEYED_ORDER].sort((a, b) => (services[a]?.lastTriedAt ?? 0) - (services[b]?.lastTriedAt ?? 0));
+  let cutOff: KeyedService | null = null;
+  const order = runOrder(services);
   for (const svc of order) {
     if (!ctx.hasTime(10_000)) break;
     const st = (services[svc] ??= {});
@@ -405,6 +418,7 @@ export async function keyedJob(ctx: JobContext): Promise<JobResult> {
     try {
       const out = await RUNS[svc](key, { deadline: ctx.deadline - 3000, onRetry: ctx.onRetry, retries: 1 }, ctx, state);
       st.failed = false;
+      st.cutOff = false;
       st.lastOkAt = Date.now();
       processed += out.read;
       health.push({ source: healthSourceOf(svc), ok: true, detail: { read: out.read, newOrChanged: out.fresh, ...out.detail } });
@@ -412,7 +426,10 @@ export async function keyedJob(ctx: JobContext): Promise<JobResult> {
     } catch (e) {
       if (e instanceof OutOfTime) {
         st.lastTriedAt = undefined; // not a failure: try again next run
-        summary[svc] = "out of time";
+        cutOff = svc;
+        st.cutOff = true;
+        const yt = state.youtubeTexts;
+        summary[svc] = svc === "youtube" && yt?.last && yt.through < yt.last ? `out of time: searched market texts up to ${yt.through} of ${yt.last}, continues next run` : "out of time: continues next run";
         break;
       }
       st.failed = true;
@@ -424,12 +441,14 @@ export async function keyedJob(ctx: JobContext): Promise<JobResult> {
   }
   await ctx.saveState(state as Record<string, unknown>);
   logLine({ keyed: summary });
-  const tried = Object.keys(summary);
+  const tried = Object.keys(summary).filter((s) => s !== cutOff);
   const failed = health.filter((h) => !h.ok).length;
   return {
-    outcome: tried.length ? "done" : "skipped",
+    outcome: cutOff ? "partial" : tried.length ? "done" : "skipped",
     processed,
-    note: tried.length ? `${tried.length} keyed source(s) read (${tried.join(", ")}), ${failed} failed` : "nothing due",
+    note:
+      [tried.length ? `${tried.length} keyed source(s) read (${tried.join(", ")}), ${failed} failed` : "", cutOff ? `${cutOff} ${String(summary[cutOff])}` : ""].filter(Boolean).join("; ") ||
+      "nothing due",
     health,
   };
 }

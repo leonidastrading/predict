@@ -693,7 +693,7 @@ describe("markets whose rules mention YouTube", () => {
     await old();
     let turns = 1;
     await expect(youTubeMarkets({ ...ctx, hasTime: () => turns-- > 0 }, state, 2)).rejects.toThrow(/time budget/);
-    expect(state.youtubeTexts).toEqual({ through: 2, versions: [2] });
+    expect(state.youtubeTexts).toEqual({ through: 2, versions: [2], last: 4 });
     expect((await youTubeMarkets(ctx, state, 2)).map((r) => r.market_id)).toEqual(["b", "d"]);
     // Nothing new: no text is searched again.
     expect((await youTubeMarkets({ ...ctx, hasTime: () => false }, state)).map((r) => r.market_id)).toEqual(["b", "d"]);

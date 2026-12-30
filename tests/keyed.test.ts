@@ -19,7 +19,7 @@ import {
   scrubKeys,
   youTubeRefs,
 } from "@/sources/keyed";
-import { isDue, KEYED_RULES } from "@/jobs/keyed";
+import { isDue, KEYED_ORDER, KEYED_RULES, runOrder } from "@/jobs/keyed";
 
 // Response shapes follow each service's documentation (read 2026-12-01).
 
@@ -189,5 +189,18 @@ describe("schedule", () => {
     // The next hourly run retries even when it starts a few seconds short of an hour later.
     expect(isDue({ lastTriedAt: now - h + 10_000, failed: true }, KEYED_RULES.everyHours.bea, now)).toBe(true);
     expect(isDue({ lastTriedAt: now - 7 * h }, KEYED_RULES.everyHours.bea, now)).toBe(true);
+  });
+});
+
+describe("the order the keyed sources take their turns", () => {
+  it("is longest-waiting first, with one that was cut off last run after all others", () => {
+    const at = Object.fromEntries(KEYED_ORDER.map((s, i) => [s, { lastTriedAt: 1000 - i }]));
+    expect(runOrder({})).toEqual(KEYED_ORDER);
+    expect(runOrder(at)).toEqual([...KEYED_ORDER].reverse());
+    // A cut-off service has no last try (so it is due), which must not put it first.
+    const order = runOrder({ ...at, youtube: { lastTriedAt: undefined, cutOff: true } });
+    expect(order[order.length - 1]).toBe("youtube");
+    expect(order).toHaveLength(KEYED_ORDER.length);
+    expect(runOrder({ ...at, youtube: { lastTriedAt: undefined, cutOff: false } })[0]).toBe("youtube");
   });
 });
