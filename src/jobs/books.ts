@@ -150,7 +150,7 @@ export async function pickWatchlist(venue?: Venue): Promise<{ watched: number }>
     );
     const n = await c.query<{ n: string }>("SELECT count(*)::text AS n FROM markets WHERE watched");
     return { watched: Number(n.rows[0]?.n ?? 0) };
-  });
+  }, { label: "pickWatchlist", retry: true });
 }
 
 /** Re-pick one venue's watch list and say how it went (never throws). */

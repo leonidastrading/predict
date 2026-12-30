@@ -128,7 +128,7 @@ export async function saveCatalogue(records: CatalogueRecord[], policy: MiPolicy
       );
     }
     return { inserted: changed.length, unchanged: unchangedKeys.length };
-  });
+  }, { label: "saveCatalogue", retry: true });
 }
 
 /** What counts as "the price changed": prices, depth and status, not volume. */
@@ -228,7 +228,7 @@ export async function saveSnapshots(snaps: Snapshot[], opts: SaveSnapshotOptions
       [JSON.stringify(reads)],
     );
     return rows.length;
-  });
+  }, { label: "saveSnapshots", retry: true });
 }
 
 /**

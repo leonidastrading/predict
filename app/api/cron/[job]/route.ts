@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { checkCronAuth } from "@/lib/auth";
 import { errorText } from "@/lib/health";
-import { profileOnce } from "@/lib/profileOnce";
 import { watched } from "@/lib/strain";
 import { runBaselines } from "@/jobs/base";
 import { runBooks, runWatchlist } from "@/jobs/books";
@@ -59,7 +58,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ job: string
   const fn = JOBS[job];
   if (!fn) return NextResponse.json({ error: "unknown job" }, { status: 404 });
   try {
-    profileOnce();
     const result = await watched(job, fn);
     // One summary line per run in the platform logs (counts and errors only;
     // nothing here ever contains a key). Source Health holds the same facts.

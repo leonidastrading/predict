@@ -1,8 +1,8 @@
 import { loadState, runJob, type JobContext, type JobResult } from "@/jobs/runner";
 import { replayWeather, type WeatherReplay } from "@/desks/data/weatherReplay";
 
-// Every hour, with the other hourly jobs: replays the weather estimate on every settled weather market
-// already logged, scores it against the market's own prices, and keeps the
+// Once a day, at a quieter half past the hour (it looks up about 19,000 old prices, and only a new
+// day's readings change the answer): replays the weather estimate on every settled weather market already logged, scores it against the market's own prices, and keeps the
 // latest result for the Scoreboard. It writes no call.
 
 export const WEATHER_REPLAY_JOB = "weather.replay";

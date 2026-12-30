@@ -1,9 +1,28 @@
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { migrations } from "@/db/migrations";
+import { logLine } from "@/lib/log";
 
-// One small pool per function instance. Neon's pooled connection string works
+// One pool per function instance. Neon's pooled connection string works
 // with the standard pg driver over TCP.
+//
+// All the scheduled jobs start together (so the database can sleep between
+// runs) and usually share one instance. With 3 connections, a few slow reads
+// held every one of them and the other jobs queued for over a minute, running
+// out of time before they had read anything (found 2026-12-30). Idle
+// connections close after 10 seconds, so a larger pool does not keep the
+// database awake.
+export const POOL_MAX = 10;
 let pool: Pool | null = null;
+
+/** Told about every statement or transaction: how long it waited for a connection and how long it then held it. */
+export type QueryListener = (label: string, waitMs: number, heldMs: number) => void;
+let listener: QueryListener | null = null;
+export function setQueryListener(l: QueryListener | null): void {
+  listener = l;
+}
+
+/** A statement on one line, without its values, short enough for a log. */
+const labelOf = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 110);
 
 /**
  * Ask for full certificate verification by name. The provider's URL says
@@ -28,10 +47,15 @@ export function getPool(): Pool {
     const url = local ? raw : strictSslUrl(raw);
     pool = new Pool({
       connectionString: url,
-      max: 3,
+      max: POOL_MAX,
       idleTimeoutMillis: 10_000,
       ssl: local ? undefined : { rejectUnauthorized: true },
     });
+    // A connection that drops while in use fails its own query, and that error is
+    // handled there. Without these two listeners the drop would also end the
+    // process, and every job on it.
+    pool.on("connect", (c) => c.on("error", () => {}));
+    pool.on("error", (e) => logLine({ databaseConnectionLost: e.message }));
   }
   return pool;
 }
@@ -41,23 +65,55 @@ export async function q<T extends QueryResultRow = QueryResultRow>(
   params: unknown[] = [],
 ): Promise<T[]> {
   await ensureMigrated();
-  const res = await getPool().query<T>(text, params as never[]);
-  return res.rows;
+  const asked = performance.now();
+  const c = await getPool().connect();
+  const got = performance.now();
+  let failed = false;
+  try {
+    return (await c.query<T>(text, params as never[])).rows;
+  } catch (e) {
+    failed = true;
+    throw e;
+  } finally {
+    c.release(failed); // after an error the connection may be gone: close it rather than hand it on
+    listener?.(labelOf(text), got - asked, performance.now() - got);
+  }
 }
 
-export async function tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+/**
+ * With `retry`, a transaction the database cancelled because it and another
+ * one were waiting for each other's rows is run again (it was undone whole).
+ * Only for work that touches nothing but the database.
+ */
+export async function tx<T>(fn: (c: PoolClient) => Promise<T>, opts: { label?: string; retry?: boolean } = {}): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await txOnce(fn, opts.label ?? "transaction");
+    } catch (e) {
+      if (!opts.retry || attempt >= 3 || (e as { code?: string }).code !== "40P01") throw e;
+    }
+  }
+}
+
+async function txOnce<T>(fn: (c: PoolClient) => Promise<T>, label: string): Promise<T> {
   await ensureMigrated();
+  const asked = performance.now();
   const c = await getPool().connect();
+  const got = performance.now();
+  let gone = false;
   try {
     await c.query("BEGIN");
     const out = await fn(c);
     await c.query("COMMIT");
     return out;
   } catch (e) {
-    await c.query("ROLLBACK").catch(() => {});
+    await c.query("ROLLBACK").catch(() => {
+      gone = true;
+    });
     throw e;
   } finally {
-    c.release();
+    c.release(gone);
+    listener?.(label, got - asked, performance.now() - got);
   }
 }
 

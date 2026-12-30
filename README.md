@@ -157,18 +157,20 @@ refuses unregistered callers from shared addresses.
 | `data` | 30 min | The data and forecasts desk: reads the public forecasts that are due (hourly at most), reads each market's exact terms, and writes a call when a forecast puts a market's chance well away from its price. |
 | `weather` | 30 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 30 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
-| `weather-replay` | hourly | Replays the weather estimate on settled markets and scores it against the market's prices (no calls). |
+| `weather-replay` | daily | Replays the weather estimate on settled markets and scores it against the market's prices (no calls). |
 | `odds` | hourly | The AI odds log (no calls). Once a day after 8 AM ET it draws open markets by a fixed rule; each run reads the live order books of the next few, asks the AI for its own odds without showing it the price, and logs both in `ai_odds`, up to 20 a day inside its own share of the AI cap. |
 | `book-summary` | hourly | Writes the paper book split by desk and category, settled and open, to the logs (read-only). |
 
-All jobs start together, on the hour and at half past (the hourly ones on the hour), so the
+All jobs start together, on the hour and at half past (the hourly ones on the hour, `weather-replay` once a day at half past), so the
 database sleeps between runs instead of staying awake all day. A timer such as "read at most
 hourly" counts as due when it is within 5 minutes (`src/lib/schedule.ts`), so start-time drift
 never pushes a read to the run after next.
 Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`, 230 for `odds`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
-each run writes a one-line summary to the Vercel logs (counts and errors).
+each run writes a one-line summary to the Vercel logs (counts and errors). When the last job of
+a run ends, two more lines (`strain`, `databaseTime`) say whether the shared server was held up,
+how long jobs waited for a database connection, and which reads held one longest.
 The matching and news jobs also write one line per AI decision (market ids,
 titles, verdict and reason), and every single-market call writes one line, so
 decisions and calls can be reviewed from the logs. Log lines never contain a

@@ -419,7 +419,7 @@ function WeatherReplayBlock({ replay }: { replay: Awaited<ReturnType<typeof late
   if (!replay) {
     return (
       <p className="muted">
-        {status} The replay runs every hour, on the hour, and has not run yet.
+        {status} The replay runs once a day, around the middle of the day, and has not run yet.
       </p>
     );
   }
