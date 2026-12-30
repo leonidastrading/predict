@@ -128,7 +128,7 @@ export interface LuckResult {
 }
 
 /** A small, fast, seeded generator so the page and the export always agree. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -139,7 +139,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function seedFrom(text: string): number {
+export function seedFrom(text: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);

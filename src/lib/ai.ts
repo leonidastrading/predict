@@ -18,9 +18,10 @@ export type Effort = "low" | "medium" | "high";
 
 /** US dollars per million tokens. Checked against Anthropic's price list on the date below. */
 export const AI_PRICES = {
-  asOf: "2026-11-03",
+  asOf: "2026-12-29",
   perMTok: {
     "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
     "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
@@ -29,6 +30,8 @@ export const AI_PRICES = {
   } as Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>,
   /** Used for a model missing from the table, so the cap errs on the safe side. */
   unknownModel: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  /** Per web search; the text a search returns is billed as input tokens on top. */
+  webSearch: 0.01,
 };
 
 export interface AiUsage {
@@ -36,6 +39,7 @@ export interface AiUsage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  webSearches?: number;
 }
 
 export function priceFor(model: string) {
@@ -44,7 +48,7 @@ export function priceFor(model: string) {
 
 export function costUsd(model: string, u: AiUsage): number {
   const p = priceFor(model);
-  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite) / 1e6;
+  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite) / 1e6 + (u.webSearches ?? 0) * AI_PRICES.webSearch;
 }
 
 /** The most a call could cost: every input character a token third, and all of max_tokens used. */
@@ -63,6 +67,8 @@ export interface StructuredRequest<T> {
   timeoutMs: number;
   /** Ask the API to re-run on its default substitute model if the first declines. */
   useFallbacks: boolean;
+  /** Let the model search the web (run by Anthropic), leaving out the sites listed. */
+  webSearch?: { maxUses: number; blockedDomains: string[] };
 }
 
 export interface StructuredResponse<T> {
@@ -79,6 +85,59 @@ export interface AiBackend {
 
 let sdk: Anthropic | null = null;
 
+/** How often a long search turn that the API pauses is carried on. */
+const MAX_CONTINUES = 2;
+
+/**
+ * A structured answer with web search. The answer is the last text block (text
+ * before it is the model's own notes), so the parse helper, which reads the
+ * first one, cannot be used. A turn the API pauses is sent back as it came.
+ */
+export async function withWebSearch<T>(client: Pick<Anthropic, "messages">, req: StructuredRequest<T>, search: NonNullable<StructuredRequest<T>["webSearch"]>): Promise<StructuredResponse<T>> {
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, webSearches: 0 };
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: req.user }];
+  const until = Date.now() + req.timeoutMs;
+  for (let turn = 0; ; turn++) {
+    const r = await client.messages.create(
+      {
+        model: req.model,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages,
+        output_config: { effort: req.effort, format: zodOutputFormat(req.schema) },
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: search.maxUses, blocked_domains: search.blockedDomains, allowed_callers: ["direct"] }],
+      },
+      { timeout: Math.max(1000, until - Date.now()), maxRetries: 0 },
+    ).catch((e: unknown) => {
+      // The first part was already used and billed: a plain error makes the caller count the amount set aside.
+      if (turn > 0) throw new Error(`a paused search could not be carried on: ${errorText(e)}`);
+      throw e;
+    });
+    usage.input += r.usage.input_tokens;
+    usage.output += r.usage.output_tokens;
+    usage.cacheRead += r.usage.cache_read_input_tokens ?? 0;
+    usage.cacheWrite += r.usage.cache_creation_input_tokens ?? 0;
+    usage.webSearches += r.usage.server_tool_use?.web_search_requests ?? 0;
+    if (r.stop_reason === "pause_turn" && turn < MAX_CONTINUES && until - Date.now() > 5000) {
+      messages.push({ role: "assistant", content: r.content });
+      continue;
+    }
+    return { parsed: r.stop_reason === "end_turn" ? parseLastText(req.schema, r.content) : null, modelServed: r.model, stopReason: r.stop_reason, usage };
+  }
+}
+
+/** The structured answer in the last text block, or null when it does not fit the schema. */
+export function parseLastText<T>(schema: z.ZodType<T>, content: { type: string; text?: string }[]): T | null {
+  const text = content.filter((b) => b.type === "text").at(-1)?.text;
+  if (!text) return null;
+  try {
+    const r = schema.safeParse(JSON.parse(text));
+    return r.success ? r.data : null;
+  } catch {
+    return null; // not JSON: reported by the caller as "no usable answer"
+  }
+}
+
 const anthropicBackend: AiBackend = {
   async structured<T>(req: StructuredRequest<T>): Promise<StructuredResponse<T>> {
     if (!sdk) sdk = new Anthropic({ maxRetries: 1 });
@@ -93,6 +152,7 @@ const anthropicBackend: AiBackend = {
       cacheRead: u.cache_read_input_tokens ?? 0,
       cacheWrite: u.cache_creation_input_tokens ?? 0,
     });
+    if (req.webSearch) return withWebSearch(sdk, req, req.webSearch);
     if (req.useFallbacks) {
       const r = await sdk.beta.messages.parse(
         {
@@ -150,6 +210,7 @@ export const AI_PURPOSE_LABEL: Record<string, string> = {
   "gap.final": "Cross-venue matching: careful check",
   "news.triage": "News: first pass",
   "news.final": "News: careful reading",
+  "odds.forecast": "AI odds log: forecasts with web search (no calls)",
 };
 
 export interface SpendRow {
@@ -193,14 +254,17 @@ export async function spendByPurpose(day: string = etDay()): Promise<SpendRow[]>
 
 /**
  * The daily cap is shared between the desks that use AI, so one cannot starve
- * the other: the news desk has its own share, and matching has the rest.
+ * the other: the news desk and the AI odds log each have their own share, and
+ * matching has the rest.
  */
-export type BudgetGroup = "matching" | "news";
-const GROUP_PREFIX: Record<BudgetGroup, string> = { matching: "gap.", news: "news." };
+export type BudgetGroup = "matching" | "news" | "odds";
+const GROUP_PREFIX: Record<BudgetGroup, string> = { matching: "gap.", news: "news.", odds: "odds." };
+const GROUP_NAME: Record<BudgetGroup, string> = { matching: "cross-venue matching's", news: "the news desk's", odds: "the AI odds log's" };
 
-export function groupCapUsd(group: BudgetGroup, ai: { dailyCapUsd: number; newsShare: number }): number {
-  const share = Math.min(1, Math.max(0, ai.newsShare));
-  return ai.dailyCapUsd * (group === "news" ? share : 1 - share);
+export function groupCapUsd(group: BudgetGroup, ai: { dailyCapUsd: number; newsShare: number; oddsShare?: number }): number {
+  const news = Math.min(1, Math.max(0, ai.newsShare));
+  const odds = Math.min(1 - news, Math.max(0, ai.oddsShare ?? 0));
+  return ai.dailyCapUsd * (group === "news" ? news : group === "odds" ? odds : 1 - news - odds);
 }
 
 export type AiFailure =
@@ -213,7 +277,7 @@ export type AiFailure =
   | "error";
 
 export type AiResult<T> =
-  | { ok: true; value: T; model: string; costUsd: number }
+  | { ok: true; value: T; model: string; costUsd: number; searches: number }
   | { ok: false; kind: AiFailure; message: string; costUsd: number };
 
 // Reservations for calls in flight in this process, so calls made side by side
@@ -226,10 +290,12 @@ export interface AiCall<T> extends Omit<StructuredRequest<T>, "useFallbacks"> {
   /** Which share of the daily cap the call draws on. Matching when not given. */
   budget?: BudgetGroup;
   useFallbacks?: boolean;
+  /** Dollars to set aside while the call runs. Needed with web search, whose results add input the prompt does not show. */
+  reserveUsd?: number;
 }
 
 // Reservations by group, for calls in flight in this process.
-const reservedBy: Record<BudgetGroup, number> = { matching: 0, news: 0 };
+const reservedBy: Record<BudgetGroup, number> = { matching: 0, news: 0, odds: 0 };
 
 /**
  * One structured AI call: cap check, call, cost log. Never throws for the
@@ -243,7 +309,7 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
   const ai = (await getSettings()).ai;
   const cap = ai.dailyCapUsd;
   const group: BudgetGroup = call.budget ?? "matching";
-  const reserve = worstCaseCost(call.model, call.system.length + call.user.length, call.maxTokens);
+  const reserve = call.reserveUsd ?? worstCaseCost(call.model, call.system.length + call.user.length, call.maxTokens);
   const spent = await spentOn(day);
   if (spent + reservedUsd + reserve > cap + 1e-9) {
     return {
@@ -256,11 +322,10 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
   const groupCap = groupCapUsd(group, ai);
   const groupSpent = await spentOn(day, GROUP_PREFIX[group]);
   if (groupSpent + reservedBy[group] + reserve > groupCap + 1e-9) {
-    const who = group === "news" ? "the news desk's" : "cross-venue matching's";
     return {
       ok: false,
       kind: "cap reached",
-      message: `${who} share of today's AI spend ($${groupCap.toFixed(2)} of the $${cap.toFixed(2)} cap) is used up ($${groupSpent.toFixed(2)} spent); waiting for the reset at midnight ET`,
+      message: `${GROUP_NAME[group]} share of today's AI spend ($${groupCap.toFixed(2)} of the $${cap.toFixed(2)} cap) is used up ($${groupSpent.toFixed(2)} spent); waiting for the reset at midnight ET`,
       costUsd: 0,
     };
   }
@@ -291,8 +356,9 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
       await log(r.modelServed, r.usage, cost, "no usable answer", why);
       return { ok: false, kind: "no usable answer", message: why, costUsd: cost };
     }
-    await log(r.modelServed, r.usage, cost, "ok", null);
-    return { ok: true, value: r.parsed, model: r.modelServed, costUsd: cost };
+    const searches = r.usage.webSearches ?? 0;
+    await log(r.modelServed, r.usage, cost, "ok", call.webSearch ? `${searches} web search(es)` : null);
+    return { ok: true, value: r.parsed, model: r.modelServed, costUsd: cost, searches };
   } catch (e) {
     let kind: AiFailure = "error";
     if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) kind = "key rejected";
@@ -303,8 +369,12 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
         : e instanceof Anthropic.APIError
           ? `Anthropic API error ${e.status ?? ""}: ${errorText(e)}`.trim()
           : errorText(e);
-    await log(null, zero, 0, kind, message.slice(0, 500));
-    return { ok: false, kind, message, costUsd: 0 };
+    // A search call that timed out or lost its connection may still be billed, and its size is not
+    // known. Count the whole amount set aside, so real spending cannot slip past the cap unseen.
+    const answered = e instanceof Anthropic.APIError && e.status !== undefined;
+    const cost = call.webSearch && !answered ? reserve : 0;
+    await log(null, zero, cost, kind, `${cost > 0 ? `counted at the $${cost.toFixed(2)} set aside; real cost not known. ` : ""}${message}`.slice(0, 500));
+    return { ok: false, kind, message, costUsd: cost };
   } finally {
     reservedUsd -= reserve;
     reservedBy[group] -= reserve;

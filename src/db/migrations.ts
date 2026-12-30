@@ -572,4 +572,48 @@ ALTER TABLE exit_cache ADD COLUMN final boolean NOT NULL DEFAULT true;
 ALTER TABLE exit_cache ADD COLUMN through timestamptz;
 `,
   },
+  {
+    version: 10,
+    name: "ai-odds",
+    sql: `
+-- The AI odds log: the AI's own odds on a market, given without seeing the
+-- price, beside the live order book read just before it was asked. A log-only
+-- test: no row here is a call, and none reaches the paper book. what_if is the
+-- bet those odds would have made at that book, worked out at the same moment.
+-- One forecast per event, ever. Append-only.
+CREATE TABLE ai_odds (
+  id bigserial PRIMARY KEY,
+  made_at timestamptz NOT NULL,
+  et_day date NOT NULL,
+  venue text NOT NULL,
+  market_id text NOT NULL,
+  market_version_id bigint NOT NULL REFERENCES market_versions(id),
+  event_key text NOT NULL,
+  category text NOT NULL,
+  close_time timestamptz NOT NULL,
+  snapshot_id bigint NOT NULL REFERENCES price_snapshots(id),
+  price_read_at timestamptz NOT NULL,
+  yes_bid numeric(10,4) NOT NULL,
+  yes_ask numeric(10,4) NOT NULL,
+  market_prob_yes numeric(8,6) NOT NULL,
+  our_prob_yes numeric(8,6) NOT NULL CHECK (our_prob_yes > 0 AND our_prob_yes < 1),
+  confidence text NOT NULL CHECK (confidence IN ('low','medium','high')),
+  saw_market_odds boolean NOT NULL,
+  why text NOT NULL,
+  searches integer NOT NULL,
+  what_if jsonb,
+  no_bet_because text,
+  ai_model text NOT NULL,
+  version text NOT NULL,
+  cost_usd numeric(12,6) NOT NULL,
+  CONSTRAINT ai_odds_price_before CHECK (price_read_at <= made_at),
+  CONSTRAINT ai_odds_before_close CHECK (made_at < close_time),
+  UNIQUE (venue, event_key)
+);
+CREATE INDEX ai_odds_market ON ai_odds (venue, market_id);
+CREATE INDEX ai_odds_day ON ai_odds (et_day);
+CREATE TRIGGER ai_odds_append_only BEFORE UPDATE OR DELETE ON ai_odds
+  FOR EACH ROW EXECUTE FUNCTION forbid_change();
+`,
+  },
 ];

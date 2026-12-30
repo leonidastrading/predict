@@ -4,6 +4,7 @@ import { csvResponse, toCsv } from "@/lib/csv";
 import { buildLedger } from "@/lib/ledger";
 import { loadNotes } from "@/lib/calls";
 import { etDay, fmtET } from "@/lib/time";
+import { loadOdds, oddsStatus, whatIfPnl } from "@/desks/odds/score";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -247,6 +248,33 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     return csvResponse(
       `forecasts-${day}.csv`,
       toCsv(["forecast_id", "source", "subject", "value", "unit", "source_time", "first_seen_at", "first_seen_at_et", "url", "detail"], out),
+    );
+  }
+
+  if (kind === "odds") {
+    // The AI odds log: every forecast as logged, with the venue's result once there is one.
+    const now = new Date();
+    const rows = (await loadOdds()).reverse().map((r) => ({
+      forecast_id: r.id, made_at: r.madeAt, made_at_et: fmtET(r.madeAt), venue: r.venue, market_id: r.marketId, title: r.title,
+      detail: r.subtitle, category: r.category, close_time: r.closeTime, ai_prob_yes: r.ourProbYes, market_yes_bid: r.yesBid,
+      market_yes_ask: r.yesAsk, market_prob_yes: r.marketProbYes, confidence: r.confidence, saw_market_odds: r.sawMarketOdds,
+      why: r.why, searches: r.searches, what_if_side: r.whatIf?.side, what_if_contracts: r.whatIf?.contracts,
+      what_if_avg_price: r.whatIf?.avgPrice, what_if_cost: r.whatIf?.cost, what_if_fee: r.whatIf?.fee, no_bet_because: r.noBetBecause,
+      status: oddsStatus(r, now), outcome: r.outcome,
+      what_if_pnl: r.whatIf && oddsStatus(r, now) === "scored" ? whatIfPnl(r.whatIf, r.outcome as "yes" | "no") : null,
+      ai_model: r.aiModel, version: r.version, cost_usd: r.costUsd,
+    }));
+    return csvResponse(
+      `ai-odds-${day}.csv`,
+      toCsv(
+        [
+          "forecast_id", "made_at", "made_at_et", "venue", "market_id", "title", "detail", "category", "close_time", "ai_prob_yes",
+          "market_yes_bid", "market_yes_ask", "market_prob_yes", "confidence", "saw_market_odds", "why", "searches", "what_if_side",
+          "what_if_contracts", "what_if_avg_price", "what_if_cost", "what_if_fee", "no_bet_because", "status", "outcome",
+          "what_if_pnl", "ai_model", "version", "cost_usd",
+        ],
+        rows,
+      ),
     );
   }
 

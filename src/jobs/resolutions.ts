@@ -16,13 +16,14 @@ async function markChecked(venue: string, ids: string[]): Promise<void> {
 
 async function dueMarkets(venue: string, limit: number): Promise<string[]> {
   const rows = await q<{ market_id: string }>(
-    // Markets we have a call on come first, so the book's own results are
+    // Markets we have a call or a logged AI forecast on come first, so the book's own results are
     // never stuck behind the backlog of closed markets nobody called.
     `SELECT m.market_id FROM markets m
      WHERE m.venue = $1 AND NOT m.resolved
        AND ((m.close_time IS NOT NULL AND m.close_time < now())
          OR m.status IN ('closed','determined','disputed','amended','finalized','MARKET_STATUS_CLOSED','MARKET_STATUS_RESOLVING','MARKET_STATUS_RESOLVED'))
-     ORDER BY EXISTS (SELECT 1 FROM calls c WHERE c.venue = m.venue AND c.market_id = m.market_id) DESC,
+     ORDER BY (EXISTS (SELECT 1 FROM calls c WHERE c.venue = m.venue AND c.market_id = m.market_id)
+         OR EXISTS (SELECT 1 FROM ai_odds o WHERE o.venue = m.venue AND o.market_id = m.market_id)) DESC,
        m.result_checked_at ASC NULLS FIRST, m.close_time ASC LIMIT $2`,
     [venue, limit],
   );

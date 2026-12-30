@@ -80,6 +80,10 @@
     {
       "path": "/api/cron/book-summary",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/odds",
+      "schedule": "0 * * * *"
     }
   ]
 }

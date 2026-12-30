@@ -9,7 +9,8 @@ import { getSettings, setSetting } from "@/lib/settings";
 import { fmtET } from "@/lib/time";
 import { HealthTable } from "@/components/HealthPanel";
 import { pickWatchlist } from "@/jobs/books";
-import { AI_PRICES, aiKeyPresent, spendByPurpose, spentOn } from "@/lib/ai";
+import { ODDS_RULES } from "@/desks/odds/rules";
+import { AI_PRICES, aiKeyPresent, groupCapUsd, spendByPurpose, spentOn } from "@/lib/ai";
 import { KALSHI_FEE_RULES, POLYUS_FEE_RULES } from "@/rules/fees";
 import { GAP_RULES } from "@/rules/gap";
 import { MEASURE_RULES } from "@/rules/measures";
@@ -102,8 +103,10 @@ async function saveAi(form: FormData) {
   if (!Number.isFinite(cap) || cap < 0 || cap > 1000) throw new Error("Daily cap must be between 0 and 1000 dollars");
   const newsPct = Number(form.get("newsSharePct"));
   if (!Number.isFinite(newsPct) || newsPct < 0 || newsPct > 100) throw new Error("The news desk's share must be between 0 and 100 percent");
+  const oddsPct = Number(form.get("oddsSharePct"));
+  if (!Number.isFinite(oddsPct) || oddsPct < 0 || newsPct + oddsPct > 100) throw new Error("The news desk's and the AI odds log's shares must add up to 100 percent or less");
   const cur = await getSettings();
-  await setSetting("ai", { ...cur.ai, dailyCapUsd: cap, newsShare: newsPct / 100 }, "changed on the Settings page");
+  await setSetting("ai", { ...cur.ai, dailyCapUsd: cap, newsShare: newsPct / 100, oddsShare: oddsPct / 100 }, "changed on the Settings page");
   revalidatePath("/settings");
 }
 
@@ -260,12 +263,16 @@ export default async function SettingsPage() {
           <input name="dailyCapUsd" type="number" step="0.5" defaultValue={s.ai.dailyCapUsd} />
         </label>
         <label>
-          Share of the cap kept for the news desk (percent). Cross-venue matching has the rest, so neither can use up
-          the other&apos;s part.
+          Share of the cap kept for the news desk (percent). Cross-venue matching has what the news desk and the AI odds
+          log leave, so none of them can use up another&apos;s part.
           <input name="newsSharePct" type="number" step="5" min="0" max="100" defaultValue={Math.round(s.ai.newsShare * 100)} />
         </label>
+        <label>
+          Share of the cap kept for the AI odds log (percent; 0 stops it): now ${groupCapUsd("odds", s.ai).toFixed(2)} a day at most.
+          <input name="oddsSharePct" type="number" step="5" min="0" max="100" defaultValue={Math.round(s.ai.oddsShare * 100)} />
+        </label>
         <p className="small muted">
-          Models: {s.ai.triageModel} for the cheap first pass, {s.ai.finalModel} for the careful check (with
+          Models: {ODDS_RULES.ai.model} for the AI odds log; {s.ai.triageModel} for the cheap first pass, {s.ai.finalModel} for the careful check (with
           Anthropic&apos;s server-side fallback switched on, so a declined request is retried on its default substitute
           model). Spend is worked out from token counts at Anthropic&apos;s list prices as of {AI_PRICES.asOf}; if prices
           change, the cap is only as exact as that list.
@@ -417,6 +424,11 @@ export default async function SettingsPage() {
             the market and the side picked by hash. No baseline call is made when its paper fill would average more
             than {(BASE_RULES.maxSlippage * 100).toFixed(0)} cents above the best price shown. They are scored but never
             take a place in the paper book.
+          </li>
+          <li>
+            AI odds log, a test that makes no calls: up to {ODDS_RULES.perDay} new markets a day, one per event. The AI gives
+            its own odds without being shown the price, and both are kept to be scored after the market closes. See{" "}
+            <a href="/odds">AI odds</a>.
           </li>
           <li>
             Repeats: the same desk calling the same market the same way within {SCORING_RULES.repeatWindowHours} hours is

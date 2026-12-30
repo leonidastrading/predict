@@ -34,8 +34,10 @@ export interface CatalogueSettings {
 
 export interface AiSettings {
   dailyCapUsd: number;
-  /** Share of the daily cap kept for the news desk (0 to 1); cross-venue matching has the rest. */
+  /** Share of the daily cap kept for the news desk (0 to 1); cross-venue matching has what these two leave. */
   newsShare: number;
+  /** Share of the daily cap kept for the AI odds log (0 to 1). 0 stops it. */
+  oddsShare: number;
   triageModel: string;
   finalModel: string;
 }
@@ -84,7 +86,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   },
   watch: { maxWatched: 300, minVolume24h: 50, maxDaysToClose: 120, minHoursToClose: 6, includeSports: false },
   catalogue: { includeSports: false },
-  ai: { dailyCapUsd: 5, newsShare: 0.2, triageModel: "claude-haiku-5-5", finalModel: "claude-opus-5-5" },
+  ai: { dailyCapUsd: 5, newsShare: 0.2, oddsShare: 0.2, triageModel: "claude-haiku-5-5", finalModel: "claude-opus-5-5" },
   book: {
     positionDollars: 100,
     maxNewPerDay: 10,

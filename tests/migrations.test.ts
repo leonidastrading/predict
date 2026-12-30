@@ -16,6 +16,7 @@ const SHIPPED: Record<number, string> = {
   7: "73ace3ddca219227f0219d1de00d0b6bf3f193444ffa6f433a40a1e398a4f2b4",
   8: "e9b7765f0c9cd5b086ac3595174039b103de449a54d3ff74e67d1197d94463f6",
   9: "d433b8f19505c44afc5108035d4e21cacffad143257e0993a4783af8bc0011dc",
+  10: "68b23cc6805d2b5817ce07e8465e3d85b819994f17dd3f19a55ae302bc537265",
 };
 
 describe("migrations", () => {

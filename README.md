@@ -158,13 +158,14 @@ refuses unregistered callers from shared addresses.
 | `weather` | 30 min | Reads each station's forecast (hourly) and new climate reports, logs both, and looks at the daily temperature markets. Stations that do not fit in a run are first in line next run. |
 | `baselines` | 30 min | Every run: the random pick matches our own calls from the last day. Once a day after 10 AM ET: draws a fixed-rule sample of watched markets and logs "always the market" and the long-shot fade on it. Later runs the same day only carry on if the first was cut short. |
 | `weather-replay` | hourly | Replays the weather estimate on settled markets and scores it against the market's prices (no calls). |
+| `odds` | hourly | The AI odds log (no calls). Once a day after 8 AM ET it draws open markets by a fixed rule; each run reads the live order books of the next few, asks the AI for its own odds without showing it the price, and logs both in `ai_odds`, up to 20 a day inside its own share of the AI cap. |
 | `book-summary` | hourly | Writes the paper book split by desk and category, settled and open, to the logs (read-only). |
 
 All jobs start together, on the hour and at half past (the hourly ones on the hour), so the
 database sleeps between runs instead of staying awake all day. A timer such as "read at most
 hourly" counts as due when it is within 5 minutes (`src/lib/schedule.ts`), so start-time drift
 never pushes a read to the run after next.
-Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`), saves its place, and continues next run.
+Each job has a 40-second budget (60 for `data` and `weather`, 150 for `pairs` and `news`, 230 for `odds`), saves its place, and continues next run.
 A job holds a lease while it runs, so two runs of the same job never overlap.
 Every job reports to Source Health; failures and fallbacks are logged, and
 each run writes a one-line summary to the Vercel logs (counts and errors).
@@ -244,6 +245,23 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
     cross-venue spread desk) it makes one random call on a watched market in
     the same category, with between half and twice that call's time to close,
     priced 35-65¢. It tries on every run (every 30 minutes) for 24 hours.
+- The AI odds log (`src/desks/odds`, `/odds`, `odds` export; owner's decision,
+  Dec 29, 2026): a test, not a desk. It writes no call and never touches the
+  paper book. It asks whether the AI's own odds beat the market's price, on
+  events that have not happened yet, so the AI cannot already know the answer.
+  - Drawn by hash from open markets closing in 12 hours to 14 days, priced
+    5-95¢ with a spread of 5¢ or less, one per event ever, categories in turn.
+  - The AI (`claude-opus-5-6`) may search the web up to 3 times; sites that
+    show odds are left out of its searches, and it says when it saw some.
+  - A forecast is scored only after the close time known when it was made, so
+    markets that settle early do not tilt the score.
+  - Fixed before the first forecast (`ODDS_RULES.score`): a verdict needs 200
+    scored forecasts, and "beats the market" needs the whole 95% range of the
+    Brier score difference above zero, using the wider of redrawing forecasts
+    and redrawing closing days. The what-if bets (5¢ edge after fees, $100, at
+    the live book) must also have made money.
+  - Each row carries its own version; forecasts made under another version are
+    listed but not mixed into the score.
 - `src/lib/calls.ts` is the only place a call is written. It refuses a price
   or a source read after the moment of the call, and a fill the logged depth
   cannot support. The database enforces the same with a constraint.
@@ -292,7 +310,7 @@ a migration that has shipped is never edited (`tests/migrations.test.ts`).
   result, score, hit, closing line and luck group), `book` (positions and the
   ideas not taken, with why), `scoreboard` (every desk measure),
   `calibration` (the chart numbers), plus `markets`, `snapshots`,
-  `resolutions`, `pairs`, `forecasts` and `news`.
+  `resolutions`, `pairs`, `forecasts`, `news` and `odds`.
 - Kalshi's base fee rate (0.07) is not confirmed against Kalshi's fee
   schedule; see `src/rules/fees.ts`. A freeze is blocked until it is.
 
