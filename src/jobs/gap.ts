@@ -1,5 +1,5 @@
 import { RUN_SLACK_MS } from "@/lib/schedule";
-import { aiKeyPresent, spentOn } from "@/lib/ai";
+import { AI_DOWN, aiKeyPresent, spentOn } from "@/lib/ai";
 import { getSettings } from "@/lib/settings";
 import { runJob, type HealthReport, type JobContext, type JobResult } from "@/jobs/runner";
 import { PAIR_RULES, queueCounts, refreshCandidates, runFinal, runTriage } from "@/desks/gap/pairs";
@@ -75,7 +75,7 @@ export async function pairsJob(ctx: JobContext): Promise<JobResult> {
     repeatedlyFailing: queue.failing,
   };
   // Reaching the cap is the designed wait, not a failure. A missing or rejected key is.
-  const down = stoppedKind === "no key" || stoppedKind === "key rejected" || stoppedKind === "rate limited";
+  const down = AI_DOWN.some((k) => k === stoppedKind);
   const health: HealthReport[] = [
     down
       ? { source: "gap.matching", ok: false, error: stopped ?? "stopped", detail }

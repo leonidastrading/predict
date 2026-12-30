@@ -1,5 +1,5 @@
 import { q } from "@/lib/db";
-import { aiStructured, type AiFailure } from "@/lib/ai";
+import { AI_HALTS, aiStructured, type AiFailure } from "@/lib/ai";
 import { errorText } from "@/lib/health";
 import { sha256 } from "@/lib/hash";
 import { OutOfTime, type GetOptions } from "@/lib/http";
@@ -104,8 +104,6 @@ export interface WaveOutcome {
   stopped: { kind: AiFailure; message: string } | null;
 }
 
-const STOPS: AiFailure[] = ["no key", "key rejected", "cap reached", "rate limited"];
-
 /** Ask about up to one wave of markets, side by side, and log each answer. */
 export async function askWave(targets: OddsCandidate[], opts: GetOptions, hasTime: () => boolean): Promise<WaveOutcome> {
   const out: WaveOutcome = { logged: 0, costUsd: 0, searches: 0, handled: [], skipped: {}, errors: [], stopped: null };
@@ -149,7 +147,7 @@ export async function askWave(targets: OddsCandidate[], opts: GetOptions, hasTim
         });
         out.costUsd += r.costUsd;
         if (!r.ok) {
-          if (STOPS.includes(r.kind)) out.stopped ??= { kind: r.kind, message: r.message };
+          if (AI_HALTS.includes(r.kind)) out.stopped ??= { kind: r.kind, message: r.message };
           else skip(t, `AI: ${r.kind}`);
           if (r.kind !== "cap reached") out.errors.push(`${t.marketId}: ${r.message}`);
           return;

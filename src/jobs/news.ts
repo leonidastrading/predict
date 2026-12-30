@@ -1,5 +1,5 @@
 import { RUN_SLACK_MS } from "@/lib/schedule";
-import { aiKeyPresent, groupCapUsd, spentOn } from "@/lib/ai";
+import { AI_DOWN, aiKeyPresent, groupCapUsd, spentOn } from "@/lib/ai";
 import { saveForecast } from "@/lib/forecasts";
 import { errorText } from "@/lib/health";
 import { OutOfTime } from "@/lib/http";
@@ -225,7 +225,7 @@ export async function newsJob(ctx: JobContext): Promise<JobResult> {
     repeatedlyFailing: queue.failing,
   };
   // Reaching the spend share is the designed wait, not a failure. A missing or rejected key is.
-  const down = stoppedKind === "no key" || stoppedKind === "key rejected" || stoppedKind === "rate limited";
+  const down = AI_DOWN.some((k) => k === stoppedKind);
   health.push(
     down
       ? { source: "news.desk", ok: false, error: stopped ?? "stopped", detail }

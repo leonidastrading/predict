@@ -1,6 +1,6 @@
 import { RUN_SLACK_MINUTES } from "@/lib/schedule";
 import { q, tx } from "@/lib/db";
-import { aiStructured, type AiFailure } from "@/lib/ai";
+import { AI_HALTS, aiStructured, type AiFailure } from "@/lib/ai";
 import { logFallback, logInfo } from "@/lib/health";
 import { clipText, logLine } from "@/lib/log";
 import { num } from "@/lib/num";
@@ -231,9 +231,6 @@ export interface StageOutcome {
 const blankOutcome = (): StageOutcome => ({
   asked: 0, decided: 0, matches: 0, nearMisses: 0, passedOn: 0, reused: 0, stopped: null, stoppedMessage: null, errors: 0, costUsd: 0,
 });
-
-/** Failures that mean "stop asking for now", as opposed to one bad answer. */
-const HALTING: AiFailure[] = ["no key", "cap reached", "key rejected", "rate limited"];
 
 async function noteFailure(rows: QueueRow[], message: string): Promise<void> {
   await q(
@@ -530,7 +527,7 @@ export async function runTriage(hasTime: () => boolean, maxMarkets = 200): Promi
         });
         out.costUsd += res.costUsd;
         if (!res.ok) {
-          if (HALTING.includes(res.kind)) {
+          if (AI_HALTS.includes(res.kind)) {
             out.stopped = res.kind;
             out.stoppedMessage = res.message;
             return;
@@ -646,7 +643,7 @@ export async function runFinal(hasTime: () => boolean, maxPairs = 60): Promise<S
         });
         out.costUsd += res.costUsd;
         if (!res.ok) {
-          if (HALTING.includes(res.kind)) {
+          if (AI_HALTS.includes(res.kind)) {
             out.stopped = res.kind;
             out.stoppedMessage = res.message;
             return;

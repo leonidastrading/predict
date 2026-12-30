@@ -1,6 +1,6 @@
 import { RUN_SLACK_MINUTES } from "@/lib/schedule";
 import { q, tx } from "@/lib/db";
-import { aiStructured, type AiFailure } from "@/lib/ai";
+import { AI_HALTS, aiStructured, type AiFailure } from "@/lib/ai";
 import { errorText, logFallback } from "@/lib/health";
 import { sha256 } from "@/lib/hash";
 import { OutOfTime, type GetOptions } from "@/lib/http";
@@ -210,7 +210,6 @@ export interface NewsStage {
 }
 
 const blank = (): NewsStage => ({ asked: 0, checked: 0, passedOn: 0, calls: 0, stopped: null, stoppedMessage: null, errors: 0, costUsd: 0, noCall: {} });
-const HALTING: AiFailure[] = ["no key", "cap reached", "key rejected", "rate limited"];
 
 async function noteFailure(rows: QueueRow[], message: string): Promise<void> {
   await q(
@@ -279,7 +278,7 @@ export async function runNewsTriage(hasTime: () => boolean, maxBatches = 5): Pro
     });
     out.costUsd += res.costUsd;
     if (!res.ok) {
-      if (HALTING.includes(res.kind)) {
+      if (AI_HALTS.includes(res.kind)) {
         out.stopped = res.kind;
         out.stoppedMessage = res.message;
         break;
@@ -447,7 +446,7 @@ export async function runNewsFinal(opts: GetOptions, hasTime: () => boolean, max
     });
     out.costUsd += res.costUsd;
     if (!res.ok) {
-      if (HALTING.includes(res.kind)) {
+      if (AI_HALTS.includes(res.kind)) {
         out.stopped = res.kind;
         out.stoppedMessage = res.message;
         break;

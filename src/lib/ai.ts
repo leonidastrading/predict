@@ -273,8 +273,14 @@ export type AiFailure =
   | "refused"
   | "no usable answer"
   | "key rejected"
+  | "out of credit"
   | "rate limited"
   | "error";
+
+/** Failures of the service, not of one question: a job stops asking and leaves its work waiting. */
+export const AI_HALTS: readonly AiFailure[] = ["no key", "cap reached", "key rejected", "out of credit", "rate limited"];
+/** The halts that mean something is wrong. Reaching the cap is the plan working. */
+export const AI_DOWN: readonly AiFailure[] = AI_HALTS.filter((k) => k !== "cap reached");
 
 export type AiResult<T> =
   | { ok: true; value: T; model: string; costUsd: number; searches: number }
@@ -363,9 +369,12 @@ export async function aiStructured<T>(call: AiCall<T>): Promise<AiResult<T>> {
     let kind: AiFailure = "error";
     if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) kind = "key rejected";
     else if (e instanceof Anthropic.RateLimitError) kind = "rate limited";
+    else if (/credit balance is too low/i.test(errorText(e))) kind = "out of credit"; // sent as a plain 400
     const message =
       kind === "key rejected"
         ? "Anthropic rejected the API key"
+        : kind === "out of credit"
+          ? "the Anthropic account is out of credit; AI work waits until credit is added (console.anthropic.com, Billing)"
         : e instanceof Anthropic.APIError
           ? `Anthropic API error ${e.status ?? ""}: ${errorText(e)}`.trim()
           : errorText(e);

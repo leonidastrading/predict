@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
 // The AI odds log, against a real Postgres, with stand-ins for the AI and the
@@ -188,6 +188,16 @@ describe("asking and logging", () => {
     expect(seen).toHaveLength(0);
     expect(r.stopped).toMatchObject({ kind: "cap reached" });
     expect(r.handled).toEqual([]);
+  });
+
+  it("stops when the account is out of credit, keeps the market waiting and charges nothing", async () => {
+    await seed([market("a")]);
+    books();
+    fakeAi(() => Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, undefined, new Headers()));
+    const r = await ask([cand("a")]);
+    expect(r.stopped).toMatchObject({ kind: "out of credit", message: expect.stringMatching(/out of credit/) });
+    expect(r).toMatchObject({ handled: [], logged: 0, costUsd: 0 });
+    expect(await spentOn(undefined, "odds.")).toBe(0);
   });
 
   it("runs as a job: up to the day's number, no market twice, and off when its share is 0", async () => {
