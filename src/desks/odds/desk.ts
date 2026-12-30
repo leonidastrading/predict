@@ -147,8 +147,10 @@ export async function askWave(targets: OddsCandidate[], opts: GetOptions, hasTim
         });
         out.costUsd += r.costUsd;
         if (!r.ok) {
-          if (AI_HALTS.includes(r.kind)) out.stopped ??= { kind: r.kind, message: r.message };
-          else skip(t, `AI: ${r.kind}`);
+          if (AI_HALTS.includes(r.kind)) {
+            // Something broken outranks the cap: one of a wave meeting the cap must not hide it.
+            if (!out.stopped || out.stopped.kind === "cap reached") out.stopped = { kind: r.kind, message: r.message };
+          } else skip(t, `AI: ${r.kind}`);
           if (r.kind !== "cap reached") out.errors.push(`${t.marketId}: ${r.message}`);
           return;
         }

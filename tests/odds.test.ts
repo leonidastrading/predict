@@ -200,6 +200,25 @@ describe("asking and logging", () => {
     expect(await spentOn(undefined, "odds.")).toBe(0);
   });
 
+  it("reports a broken account even when part of the wave met the cap first", async () => {
+    await setSetting("ai", { ...DEFAULT_SETTINGS.ai, dailyCapUsd: 5, newsShare: 0.2, oddsShare: 0.2 }); // $1.00: room for one of the two
+    await seed([market("a"), market("b")]);
+    books();
+    // Fails only after a moment, as the real service does, so both questions are in hand at once.
+    let asked = 0;
+    setAiBackendForTests({
+      structured: async () => {
+        asked += 1;
+        await new Promise((done) => setTimeout(done, 300));
+        throw Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, undefined, new Headers());
+      },
+    });
+    const r = await ask([cand("a"), cand("b")]);
+    expect(asked).toBe(1);
+    expect(r.stopped).toMatchObject({ kind: "out of credit" });
+    expect(r.handled).toEqual([]);
+  });
+
   it("runs as a job: up to the day's number, no market twice, and off when its share is 0", async () => {
     const recs = Array.from({ length: 6 }, (_, i) => market(`m${i}`));
     await seed(recs);

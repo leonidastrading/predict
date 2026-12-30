@@ -58,7 +58,9 @@ export async function oddsJob(ctx: JobContext): Promise<JobResult> {
   const left = () => (state.draw ?? []).filter((t) => !handled.has(bookKey(t)));
 
   while (before + logged < ODDS_RULES.perDay && left().length > 0 && ctx.hasTime(WAVE_MS)) {
-    const wave = left().slice(0, Math.min(ODDS_RULES.waveSize, ODDS_RULES.perDay - before - logged));
+    // Only as many side by side as the money left can set aside for, so the cap is met only when it is really used up.
+    const fits = Math.floor((cap - (await spentOn(today, "odds."))) / ODDS_RULES.ai.reserveUsd + 1e-9);
+    const wave = left().slice(0, Math.min(ODDS_RULES.waveSize, ODDS_RULES.perDay - before - logged, Math.max(1, fits)));
     const r = await askWave(wave, opts, () => ctx.hasTime(6000));
     r.handled.forEach((k) => handled.add(k));
     logged += r.logged;
