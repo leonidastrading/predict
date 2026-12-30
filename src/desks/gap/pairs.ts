@@ -6,7 +6,7 @@ import { clipText, logLine } from "@/lib/log";
 import { num } from "@/lib/num";
 import { getSettings } from "@/lib/settings";
 import { rulesVersion } from "@/rules/version";
-import { CANDIDATE_RULES, findCandidates, type MatchDoc } from "@/desks/gap/candidates";
+import { CANDIDATE_RULES, findCandidatesInTurns, type MatchDoc } from "@/desks/gap/candidates";
 import { canInherit, labelsAgree, type FamilyMarket } from "@/desks/gap/family";
 import { PAIR_RULES, quotedRoom } from "@/desks/gap/rules";
 import {
@@ -79,7 +79,7 @@ export async function refreshCandidates(): Promise<CandidateRefresh> {
   const k = rows.filter((r) => r.venue === "kalshi");
   const p = rows.filter((r) => r.venue === "polyus");
   const hash = new Map(rows.map((r) => [`${r.venue}|${r.market_id}`, r.text_hash]));
-  const cands = findCandidates(p.map(doc), k.map(doc), CANDIDATE_RULES);
+  const cands = await findCandidatesInTurns(p.map(doc), k.map(doc), CANDIDATE_RULES);
 
   // Queue rows whose market has closed or whose text has changed are out of date.
   const stale = await q<{ kalshi_market_id: string; polyus_market_id: string; kalshi_text_hash: string; polyus_text_hash: string }>(

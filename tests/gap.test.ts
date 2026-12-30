@@ -10,7 +10,7 @@ const { saveCatalogue } = await import("@/lib/store");
 const { DEFAULT_SETTINGS, setSetting } = await import("@/lib/settings");
 const { AI_PRICES, aiStructured, costUsd, setAiBackendForTests, spentOn, worstCaseCost } = await import("@/lib/ai");
 const { buildLedger } = await import("@/lib/ledger");
-const { findCandidates, tokenize, CANDIDATE_RULES } = await import("@/desks/gap/candidates");
+const { findCandidates, findCandidatesInTurns, tokenize, CANDIDATE_RULES } = await import("@/desks/gap/candidates");
 const { FINAL_PROMPT_VERSION, FINAL_SYSTEM, FinalSchema, TRIAGE_PROMPT_VERSION, TriageSchema, differencesText, finalUserText, gateFinal, triageUserText } =
   await import("@/desks/gap/prompts");
 const { activePairs, finalQueue, listPairs, queueCounts, refreshCandidates, runFinal, runTriage } = await import("@/desks/gap/pairs");
@@ -127,6 +127,21 @@ describe("finding candidates (no AI)", () => {
     expect(c.find((x) => x.polyusId === P_RT.marketId)!.kalshiId).toBe(K_RT.marketId);
     expect(c.some((x) => x.kalshiId === K_UNRELATED.marketId)).toBe(false);
     expect(c.every((x) => x.score >= CANDIDATE_RULES.minScore)).toBe(true);
+  });
+
+  it("finds the same pairs when it takes turns with other work, and lets that work through", async () => {
+    const words = ["senate", "rate", "bitcoin", "rain", "gold", "oscar", "gdp", "storm", "jobless", "tesla"];
+    const docs = (n: number, tag: string) =>
+      Array.from({ length: n }, (_, i) => ({ id: `${tag}${i}`, text: `${words[i % 10]} ${words[(i * 7) % 9]} above ${i % 400} place${i % 37}`, closeTime: i % 5 === 0 ? null : new Date(inDays(i % 90)) }));
+    const [p, k] = [docs(1500, "p"), docs(6000, "k")];
+    const once = findCandidates(p, k);
+    expect(once.length).toBeGreaterThan(100);
+    let others = 0;
+    const timer = setInterval(() => (others += 1), 1);
+    const inTurns = await findCandidatesInTurns(p, k, CANDIDATE_RULES, 5);
+    clearInterval(timer);
+    expect(inTurns).toEqual(once);
+    expect(others).toBeGreaterThan(2);
   });
 
   it("does not pair markets whose close times are far apart", () => {

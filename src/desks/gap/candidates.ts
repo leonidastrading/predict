@@ -83,69 +83,130 @@ export interface Candidate {
   shared: string[];
 }
 
+type CandidateRules = { [K in keyof typeof CANDIDATE_RULES]: number };
+
 /**
  * For each Polymarket US market, the Kalshi markets that read most alike.
  * Similarity is the cosine of the two word sets weighted by rarity (IDF).
+ *
+ * Written as steps, handing back control between them, because every job
+ * shares one server process: an hourly search over about 90,000 markets that
+ * never paused once held all the other jobs up for over a minute. Words are
+ * numbered and scores kept in flat arrays, which is also far quicker.
  */
-export function findCandidates(polyus: MatchDoc[], kalshi: MatchDoc[], rules: { [K in keyof typeof CANDIDATE_RULES]: number } = CANDIDATE_RULES): Candidate[] {
-  const kTokens = kalshi.map((d) => tokenize(d.text));
-  const pTokens = polyus.map((d) => tokenize(d.text));
+function* searchSteps(polyus: MatchDoc[], kalshi: MatchDoc[], rules: CandidateRules): Generator<void, Candidate[]> {
+  const idOf = new Map<string, number>();
+  const words: string[] = [];
+  const df: number[] = [];
+  const number = (d: MatchDoc) =>
+    tokenize(d.text).map((t) => {
+      let id = idOf.get(t);
+      if (id === undefined) {
+        id = words.length;
+        idOf.set(t, id);
+        words.push(t);
+        df.push(0);
+      }
+      df[id]! += 1;
+      return id;
+    });
+  const kToks: number[][] = [];
+  for (const d of kalshi) {
+    kToks.push(number(d));
+    yield;
+  }
+  const pToks: number[][] = [];
+  for (const d of polyus) {
+    pToks.push(number(d));
+    yield;
+  }
   const total = kalshi.length + polyus.length;
-  const df = new Map<string, number>();
-  for (const toks of [...kTokens, ...pTokens]) for (const t of toks) df.set(t, (df.get(t) ?? 0) + 1);
-  const idf = (t: string) => Math.log(1 + total / (df.get(t) ?? 1));
+  const idf = Float64Array.from(df, (n) => Math.log(1 + total / n));
   const commonAbove = Math.max(rules.maxDocShare * total, rules.minCommonDocs);
-  const tooCommon = (t: string) => (df.get(t) ?? 0) > commonAbove;
 
   // Inverted index over Kalshi markets, skipping words too common to matter.
-  const index = new Map<string, number[]>();
-  const kNorm = kTokens.map((toks, i) => {
+  const index: (number[] | undefined)[] = new Array(words.length);
+  const kNorm = new Float64Array(kalshi.length);
+  const kClose = new Float64Array(kalshi.length);
+  for (let i = 0; i < kalshi.length; i++) {
     let sum = 0;
-    for (const t of toks) {
-      const w = idf(t);
+    for (const t of kToks[i]!) {
+      const w = idf[t]!;
       sum += w * w;
-      if (tooCommon(t)) continue;
-      const list = index.get(t);
-      if (list) list.push(i);
-      else index.set(t, [i]);
+      if (df[t]! > commonAbove) continue;
+      (index[t] ??= []).push(i);
     }
-    return Math.sqrt(sum);
-  });
+    kNorm[i] = Math.sqrt(sum);
+    kClose[i] = kalshi[i]!.closeTime?.getTime() ?? NaN;
+    yield;
+  }
 
   const out: Candidate[] = [];
   const maxGapMs = rules.maxCloseGapDays * 86_400_000;
-  polyus.forEach((p, pi) => {
-    const toks = pTokens[pi]!;
-    if (toks.length === 0) return;
+  const dot = new Float64Array(kalshi.length); // 0 means not met yet: every word's weight is above 0
+  for (let pi = 0; pi < polyus.length; pi++) {
+    yield;
+    const p = polyus[pi]!;
+    const toks = pToks[pi]!;
+    if (toks.length === 0) continue;
     let pSum = 0;
-    for (const t of toks) pSum += idf(t) ** 2;
+    for (const t of toks) pSum += idf[t]! ** 2;
     const pNorm = Math.sqrt(pSum);
-    const acc = new Map<number, number>();
+    const met: number[] = [];
     for (const t of toks) {
-      const list = index.get(t);
+      const list = index[t];
       if (!list) continue;
-      const w2 = idf(t) ** 2;
-      for (const ki of list) acc.set(ki, (acc.get(ki) ?? 0) + w2);
+      const w2 = idf[t]! ** 2;
+      for (let j = 0; j < list.length; j++) {
+        const ki = list[j]!;
+        if (dot[ki] === 0) met.push(ki);
+        dot[ki]! += w2;
+      }
     }
+    const pClose = p.closeTime?.getTime() ?? NaN;
     const scored: { ki: number; score: number }[] = [];
-    for (const [ki, dot] of acc) {
-      const score = dot / (pNorm * kNorm[ki]!);
+    for (const ki of met) {
+      const score = dot[ki]! / (pNorm * kNorm[ki]!);
+      dot[ki] = 0;
       if (score < rules.minScore) continue;
-      const k = kalshi[ki]!;
-      if (p.closeTime && k.closeTime && Math.abs(p.closeTime.getTime() - k.closeTime.getTime()) > maxGapMs) continue;
+      if (Math.abs(pClose - kClose[ki]!) > maxGapMs) continue; // never true when either has no close time
       scored.push({ ki, score });
     }
     scored.sort((a, b) => b.score - a.score || kalshi[a.ki]!.id.localeCompare(kalshi[b.ki]!.id));
     const best = scored[0]?.score ?? 0;
     for (const s of scored.slice(0, rules.topK)) {
       if (s.score < best * rules.keepWithinOfBest) break;
-      const kSet = new Set(kTokens[s.ki]!);
+      const kSet = new Set(kToks[s.ki]!);
       const shared = toks
         .filter((t) => kSet.has(t))
-        .sort((a, b) => idf(b) - idf(a))
-        .slice(0, 8);
+        .sort((a, b) => idf[b]! - idf[a]!)
+        .slice(0, 8)
+        .map((t) => words[t]!);
       out.push({ polyusId: p.id, kalshiId: kalshi[s.ki]!.id, score: Math.round(s.score * 1000) / 1000, shared });
     }
-  });
+  }
   return out;
+}
+
+/** The search in one go, for small lists. */
+export function findCandidates(polyus: MatchDoc[], kalshi: MatchDoc[], rules: CandidateRules = CANDIDATE_RULES): Candidate[] {
+  const steps = searchSteps(polyus, kalshi, rules);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/** The same search, letting other work through every few milliseconds. Use this for whole catalogues. */
+export async function findCandidatesInTurns(polyus: MatchDoc[], kalshi: MatchDoc[], rules: CandidateRules = CANDIDATE_RULES, sliceMs = 15): Promise<Candidate[]> {
+  const steps = searchSteps(polyus, kalshi, rules);
+  let from = performance.now();
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+    if (performance.now() - from > sliceMs) {
+      await new Promise<void>((done) => setImmediate(done));
+      from = performance.now();
+    }
+  }
 }
