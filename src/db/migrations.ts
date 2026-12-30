@@ -616,4 +616,26 @@ CREATE TRIGGER ai_odds_append_only BEFORE UPDATE OR DELETE ON ai_odds
   FOR EACH ROW EXECUTE FUNCTION forbid_change();
 `,
   },
+  {
+    version: 11,
+    name: "closing-price-cache",
+    sql: `
+-- The last two-sided price logged before each finished market's close, so it is
+-- looked up once instead of on every page and every run. A row counts only
+-- while end_at is still exactly the market's end; if the venue moves the close,
+-- the price is looked up again. NULL prices mean none was ever two-sided.
+-- Deleting a row only means it is read again from the snapshots.
+CREATE TABLE close_marks (
+  venue text NOT NULL,
+  market_id text NOT NULL,
+  end_at timestamptz NOT NULL,
+  snapshot_id bigint REFERENCES price_snapshots(id),
+  yes_bid numeric(10,4),
+  yes_ask numeric(10,4),
+  read_at timestamptz,
+  computed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (venue, market_id)
+);
+`,
+  },
 ];

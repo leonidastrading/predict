@@ -635,3 +635,71 @@ describe("paper book curve from logged prices", () => {
     expect(last.openPositions).toBe(1);
   });
 });
+
+describe("closing prices are looked up once", () => {
+  const snap = (id: string, at: string, yesBid: number, yesAsk: number) => ({ ...bookSnap("polyus", id, new Date(at)), yesBid, yesAsk });
+  const setClose = (id: string, at: string) => getPool().query("UPDATE markets SET close_time = $2 WHERE market_id = $1", [id, at]);
+
+  it("gives the same price from the cache as from the snapshots, and looks again when the close moves", async () => {
+    const { loadMarks } = await import("@/lib/ledger");
+    await makeCall({ marketId: "shut", madeAt: new Date("2026-12-01T15:00:00Z") });
+    await makeCall({ marketId: "live", madeAt: new Date("2026-12-01T15:00:00Z") });
+    await setClose("shut", "2026-12-02T12:00:00.123456Z");
+    await setClose("live", "2099-01-01T00:00:00Z");
+    await saveSnapshots([
+      snap("shut", "2026-12-02T10:00:00Z", 0.7, 0.72),
+      snap("shut", "2026-12-02T11:00:00Z", 0, 0.72), // one-sided: not a price
+      snap("shut", "2026-12-02T13:00:00Z", 0.9, 0.92), // after the close
+      snap("live", "2026-12-02T10:00:00Z", 0.3, 0.32),
+    ]);
+    const first = await loadMarks();
+    expect(first.get("polyus|shut")).toMatchObject({ closedAt: new Date("2026-12-02T12:00:00.123Z"), close: { yesMid: 0.71, readAt: new Date("2026-12-02T10:00:00Z") } });
+    // Only the finished market is kept.
+    expect(await q("SELECT market_id, yes_bid::float8 AS bid FROM close_marks")).toEqual([{ market_id: "shut", bid: 0.7 }]);
+    expect(await loadMarks()).toEqual(first);
+    // It really is read from the cache...
+    await getPool().query("UPDATE close_marks SET yes_bid = 0.5, yes_ask = 0.52");
+    expect((await loadMarks()).get("polyus|shut")!.close!.yesMid).toBe(0.51);
+    // ...but never for a moment before the close, nor once the close has moved.
+    expect((await loadMarks(new Date("2026-12-02T10:30:00Z"))).get("polyus|shut")).toMatchObject({ closedAt: null, close: null, latest: { yesMid: 0.71 } });
+    await setClose("shut", "2026-12-02T14:00:00Z");
+    expect((await loadMarks()).get("polyus|shut")!.close!.yesMid).toBe(0.91);
+    expect((await loadMarks()).get("polyus|shut")!.close!.yesMid).toBe(0.91);
+  });
+
+  it("remembers that a market never had a two-sided price, and waits an hour after the close before keeping anything", async () => {
+    const { loadMarks } = await import("@/lib/ledger");
+    await makeCall({ marketId: "none", madeAt: new Date("2026-12-01T15:00:00Z") });
+    await makeCall({ marketId: "just", madeAt: new Date("2026-12-01T15:00:00Z") });
+    await setClose("none", "2026-12-01T14:00:00Z"); // before its first logged price
+    await getPool().query("UPDATE markets SET close_time = now() - interval '10 minutes' WHERE market_id = 'just'");
+    const first = await loadMarks();
+    expect(first.get("polyus|none")).toMatchObject({ close: null, latest: null });
+    expect(first.get("polyus|just")!.close).not.toBeNull();
+    expect(await q("SELECT market_id, yes_bid FROM close_marks")).toEqual([{ market_id: "none", yes_bid: null }]);
+    expect(await loadMarks()).toEqual(first);
+  });
+});
+
+describe("markets whose rules mention YouTube", () => {
+  it("searches each text once, picks up where it was cut off, and follows changed texts", async () => {
+    const { youTubeMarkets } = await import("@/jobs/keyed");
+    const yt = "Views of https://youtu.be/abcdefghijk";
+    for (const [id, rules] of [["a", "plain"], ["b", yt], ["c", "plain"], ["d", yt]] as const) await saveCatalogue([{ ...rec(), marketId: id, rulesPrimary: rules }], policy);
+    const old = () => getPool().query("ALTER TABLE market_versions DISABLE TRIGGER ALL; UPDATE market_versions SET first_seen_at = now() - interval '1 day'; ALTER TABLE market_versions ENABLE TRIGGER ALL");
+    const state: Parameters<typeof youTubeMarkets>[1] = {};
+    const ctx = { hasTime: () => true, saveState: async () => {} };
+    expect(await youTubeMarkets(ctx, state)).toEqual([]); // all too new to be sure none is still being written
+    await old();
+    let turns = 1;
+    await expect(youTubeMarkets({ ...ctx, hasTime: () => turns-- > 0 }, state, 2)).rejects.toThrow(/time budget/);
+    expect(state.youtubeTexts).toEqual({ through: 2, versions: [2] });
+    expect((await youTubeMarkets(ctx, state, 2)).map((r) => r.market_id)).toEqual(["b", "d"]);
+    // Nothing new: no text is searched again.
+    expect((await youTubeMarkets({ ...ctx, hasTime: () => false }, state)).map((r) => r.market_id)).toEqual(["b", "d"]);
+    await saveCatalogue([{ ...rec(), marketId: "b", rulesPrimary: "plain now" }, { ...rec(), marketId: "c", rulesPrimary: yt }], policy);
+    await getPool().query("UPDATE markets SET resolved = true WHERE market_id = 'd'");
+    await old();
+    expect((await youTubeMarkets(ctx, state)).map((r) => r.market_id)).toEqual(["c"]);
+  });
+});

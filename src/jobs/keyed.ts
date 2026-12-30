@@ -62,6 +62,8 @@ interface KeyedState {
   services?: Partial<Record<KeyedService, ServiceState>>;
   /** Weather station (e.g. KNYC) to its NOAA daily-summary station, or none found. */
   noaaStations?: Record<string, { cdoId: string | null; name?: string; checkedAt: number }>;
+  /** Market texts searched for YouTube links: up to which version id, and the versions that mention it. */
+  youtubeTexts?: { through: number; versions: number[] };
 }
 
 interface Outcome {
@@ -259,13 +261,45 @@ const runCourts: Run = async (key, opts) => {
   return { read: ops.length, fresh: s.isNew ? 1 : 0, detail: { latest: ops[0] ? `${ops[0].dateFiled}: ${ops[0].caseName}` : "none in 30 days" } };
 };
 
-const runYouTube: Run = async (key, opts) => {
-  const rows = await q<{ venue: string; market_id: string; text: string }>(
-    `SELECT m.venue, m.market_id, concat_ws(' ', v.title, v.rules_primary, v.rules_secondary, v.settlement_sources::text) AS text
-     FROM markets m JOIN market_versions v ON v.id = m.latest_version_id
-     WHERE NOT m.resolved AND concat_ws(' ', v.rules_primary, v.rules_secondary, v.settlement_sources::text) ILIKE '%youtu%'
-     LIMIT 300`,
+/** How many market texts are searched per statement. */
+const YT_BATCH = 20_000;
+
+/**
+ * Open markets whose rules mention YouTube. Each market text is searched once:
+ * the job's state keeps how far the search has come and which texts matched,
+ * saved after every batch. (Searching every open market each time took longer
+ * than the job's time budget, so it was cut off and began again every hour.)
+ */
+export async function youTubeMarkets(ctx: Pick<JobContext, "hasTime" | "saveState">, state: KeyedState, batch = YT_BATCH): Promise<{ venue: string; market_id: string; text: string }[]> {
+  const seen = (state.youtubeTexts ??= { through: 0, versions: [] });
+  // Texts written in the last minutes are left for next time: an older one may still be on its way in.
+  const [top] = await q<{ id: string }>("SELECT id FROM market_versions WHERE first_seen_at < now() - interval '10 minutes' ORDER BY id DESC LIMIT 1");
+  const last = Number(top?.id ?? 0);
+  while (seen.through < last) {
+    if (!ctx.hasTime(15_000)) throw new OutOfTime();
+    const to = Math.min(last, seen.through + batch);
+    const hit = await q<{ id: string }>(
+      `SELECT id FROM market_versions v WHERE id > $1 AND id <= $2
+         AND concat_ws(' ', v.rules_primary, v.rules_secondary, v.settlement_sources::text) ILIKE '%youtu%' ORDER BY id`,
+      [seen.through, to],
+    );
+    seen.versions.push(...hit.map((h) => Number(h.id)));
+    seen.through = to;
+    await ctx.saveState(state as Record<string, unknown>);
+  }
+  // A text a market no longer uses is dropped; a changed text is a new one.
+  const current = await q<{ venue: string; market_id: string; id: string; resolved: boolean; text: string }>(
+    `SELECT m.venue, m.market_id, v.id, m.resolved, concat_ws(' ', v.title, v.rules_primary, v.rules_secondary, v.settlement_sources::text) AS text
+     FROM market_versions v JOIN markets m ON m.venue = v.venue AND m.market_id = v.market_id AND m.latest_version_id = v.id
+     WHERE v.id = ANY($1::bigint[]) ORDER BY v.id`,
+    [seen.versions],
   );
+  seen.versions = current.map((r) => Number(r.id));
+  return current.filter((r) => !r.resolved).slice(-300).map(({ venue, market_id, text }) => ({ venue, market_id, text }));
+}
+
+const runYouTube: Run = async (key, opts, ctx, state) => {
+  const rows = await youTubeMarkets(ctx, state);
   const marketsFor = new Map<string, string[]>();
   const videos = new Set<string>();
   const channels = new Set<string>();

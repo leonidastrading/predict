@@ -733,6 +733,9 @@ export function computeLedger(
  * two-sided price this tool logged before that, and the latest one. Only the
  * tool's own logged snapshots are used.
  */
+/** A closing price is kept this long after the close at the earliest: a price is written a few minutes after it is read. */
+const CLOSE_MARK_SETTLED = "interval '1 hour'";
+
 export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, MarketMarks>> {
   const rows = await q<{
     venue: string;
@@ -741,6 +744,10 @@ export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, Ma
     yes_bid: string | null;
     yes_ask: string | null;
     read_at: Date | null;
+    keep: boolean;
+    end_key: string | null;
+    read_key: string | null;
+    snapshot_id: string | null;
   }>(
     `WITH mk AS (SELECT DISTINCT venue, market_id FROM calls),
      ends AS (
@@ -752,11 +759,18 @@ export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, Ma
          WHERE r.venue = mk.venue AND r.market_id = mk.market_id
        ) r ON true
      )
-     SELECT e.venue, e.market_id, e.end_at, s.yes_bid, s.yes_ask, s.read_at
+     SELECT e.venue, e.market_id, e.end_at,
+       CASE WHEN k.venue IS NULL THEN s.yes_bid ELSE k.yes_bid END AS yes_bid,
+       CASE WHEN k.venue IS NULL THEN s.yes_ask ELSE k.yes_ask END AS yes_ask,
+       CASE WHEN k.venue IS NULL THEN s.read_at ELSE k.read_at END AS read_at,
+       (k.venue IS NULL AND e.end_at <= $1::timestamptz AND e.end_at < now() - ${CLOSE_MARK_SETTLED}) IS TRUE AS keep,
+       e.end_at::text AS end_key, s.read_at::text AS read_key, s.id AS snapshot_id
      FROM ends e
+     -- Already looked up, for exactly this end of trading.
+     LEFT JOIN close_marks k ON k.venue = e.venue AND k.market_id = e.market_id AND k.end_at = e.end_at AND e.end_at <= $1::timestamptz
      LEFT JOIN LATERAL (
-       SELECT yes_bid, yes_ask, read_at FROM price_snapshots s
-       WHERE s.venue = e.venue AND s.market_id = e.market_id
+       SELECT id, yes_bid, yes_ask, read_at FROM price_snapshots s
+       WHERE k.venue IS NULL AND s.venue = e.venue AND s.market_id = e.market_id
          AND s.read_at <= LEAST(COALESCE(e.end_at, $1::timestamptz), $1::timestamptz)
          AND s.yes_bid > 0 AND s.yes_ask < 1 AND s.yes_ask >= s.yes_bid
        ORDER BY s.read_at DESC
@@ -772,6 +786,16 @@ export async function loadMarks(asOf: Date = new Date()): Promise<Map<string, Ma
         : null;
     const closed = r.end_at !== null && r.end_at.getTime() <= asOf.getTime();
     out.set(key(r.venue, r.market_id), { closedAt: closed ? r.end_at : null, close: closed ? mark : null, latest: mark });
+  }
+  const keep = rows.filter((r) => r.keep);
+  if (keep.length) {
+    await q(
+      `INSERT INTO close_marks (venue, market_id, end_at, snapshot_id, yes_bid, yes_ask, read_at)
+       SELECT * FROM unnest($1::text[], $2::text[], $3::timestamptz[], $4::bigint[], $5::numeric[], $6::numeric[], $7::timestamptz[])
+       ON CONFLICT (venue, market_id) DO UPDATE SET end_at = EXCLUDED.end_at, snapshot_id = EXCLUDED.snapshot_id,
+         yes_bid = EXCLUDED.yes_bid, yes_ask = EXCLUDED.yes_ask, read_at = EXCLUDED.read_at, computed_at = now()`,
+      [keep.map((r) => r.venue), keep.map((r) => r.market_id), keep.map((r) => r.end_key), keep.map((r) => r.snapshot_id), keep.map((r) => r.yes_bid), keep.map((r) => r.yes_ask), keep.map((r) => r.read_key)],
+    );
   }
   return out;
 }
