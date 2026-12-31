@@ -56,7 +56,7 @@ export const PROBE_TARGETS: ProbeTarget[] = [
   { name: "PredictIt market data", url: "https://www.predictit.org/api/marketdata/all/", use: "third real-money venue", container: "answers (HTTP 200, JSON)" },
   { name: "BEA API", url: "https://apps.bea.gov/api/data?method=GetDataSetList&ResultFormat=JSON", use: "GDP, PCE", container: "needs a key (BEA error: invalid UserID)" },
   { name: "Census API", url: "https://api.census.gov/data/timeseries/eits/marts?get=cell_value,time_slot_id&time=2026", use: "retail sales, housing", container: "needs a key (Missing Key page)" },
-  { name: "EIA API", url: "https://api.eia.gov/v2/petroleum/pri/gnd/data/?frequency=weekly&length=1", use: "gasoline and oil prices", container: "needs a key (HTTP 403: API_KEY_MISSING)" },
+  { name: "EIA API", url: "https://api.eia.gov/v2/petroleum/pri/gnd/data/?frequency=weekly&length=1", use: "gasoline and oil prices (now read through FRED)", container: "needs a key (HTTP 403: API_KEY_MISSING)" },
   { name: "Freddie Mac PMMS", url: "https://www.freddiemac.com/pmms/docs/PMMS_history.csv", use: "weekly mortgage rates", container: "answers (HTTP 200, CSV)" },
   { name: "NY Fed SOFR", url: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/1.json", use: "SOFR", container: "answers (HTTP 200, JSON)" },
   { name: "NY Fed EFFR", url: "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json", use: "fed funds effective rate", container: "answers (HTTP 200, JSON)" },

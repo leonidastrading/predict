@@ -6,17 +6,17 @@ import { logLine } from "@/lib/log";
 import { etDay } from "@/lib/time";
 import { loadState, runJob, type HealthReport, type JobContext, type JobResult } from "@/jobs/runner";
 import { CROWD_RULES, loadWatchedForCrowds, matchCrowd } from "@/jobs/crowds";
+import { fetchFredLatest } from "@/sources/apis";
 import type { StationInfo } from "@/sources/nws";
 import {
   BEA_PAGE,
-  EIA_SERIES,
+  FUEL_SERIES,
   KEY_NAMES,
   MARTS_PAGE,
   billPage,
   fetchBeaGdp,
   fetchBills,
   fetchCdoDaily,
-  fetchEia,
   fetchMarts,
   fetchMetaculus,
   fetchOdds,
@@ -136,30 +136,34 @@ const runCensus: Run = async (key, opts) => {
   return { read: ch.length, fresh, detail: { latest: `${last.month}: ${last.pch ?? "first month"}%`, categories: categories.length, dataTypes } };
 };
 
-const runEia: Run = async (key, opts) => {
+/** Enough days to fill the two weeks in December 2026 when these prices went unread. */
+const FUEL_ROWS = 30;
+
+const runFuel: Run = async (_key, opts) => {
   let read = 0;
   let fresh = 0;
   const latest: Record<string, string> = {};
   for (const which of ["gasoline", "wti"] as const) {
-    const s = EIA_SERIES[which];
-    const rows = await fetchEia(key, which, opts);
-    if (rows.length === 0) throw new Error(`EIA ${which}: no rows`);
+    const s = FUEL_SERIES[which];
+    // FRED marks a holiday with no value.
+    const rows = (await fetchFredLatest(s.id, opts, FUEL_ROWS)).filter((r): r is typeof r & { value: number } => r.value !== null);
+    if (rows.length === 0) throw new Error(`FRED ${s.id}: no values`);
     for (const r of rows) {
       const x = await saveActual({
-        source: `eia.${which}`,
-        subject: `${s.subject}:${r.period}`,
+        source: `fred.${which}`,
+        subject: `${s.subject}:${r.date}`,
         value: r.value,
-        unit: r.units || (which === "gasoline" ? "$/GAL" : "$/BBL"),
-        detail: { series: r.description },
-        url: s.page,
-        sourceTime: new Date(`${r.period}T12:00:00Z`),
+        unit: s.unit,
+        detail: { series: s.id, publisher: "EIA" },
+        url: `https://fred.stlouisfed.org/series/${s.id}`,
+        sourceTime: new Date(`${r.date}T12:00:00Z`),
       });
       if (x.isNew) fresh += 1;
       read += 1;
     }
-    latest[which] = `${rows[0]!.period}: ${rows[0]!.value} ${rows[0]!.units}`;
+    latest[which] = `${rows[0]!.date}: ${rows[0]!.value} ${s.unit}`;
   }
-  return { read, fresh, detail: { latest } };
+  return { read, fresh, detail: { from: "FRED", latest } };
 };
 
 const runNoaa: Run = async (key, opts, ctx, state) => {
@@ -385,7 +389,7 @@ const runOdds: Run = async (key, opts) => {
 const RUNS: Record<KeyedService, Run> = {
   bea: runBea,
   census: runCensus,
-  eia: runEia,
+  eia: runFuel,
   noaa: runNoaa,
   metaculus: runMetaculus,
   congress: runCongress,

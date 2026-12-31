@@ -13,7 +13,7 @@ export const KEY_NAMES = {
   metaculus: "METACULUS_API_TOKEN",
   bea: "BEA_API_KEY",
   census: "CENSUS_API_KEY",
-  eia: "EIA_API_KEY",
+  eia: "FRED_API_KEY", // EIA's prices, read through FRED: see section 4
   noaa: "NOAA_CDO_TOKEN",
   congress: "DATA_GOV_API_KEY",
   courtlistener: "COURTLISTENER_API_TOKEN",
@@ -203,37 +203,16 @@ export function jsonOrPageText(body: string, who: string): unknown {
 }
 export const MARTS_PAGE = "https://www.census.gov/retail/sales.html";
 
-// ---- 4. EIA API v2 (api.eia.gov/v2, documentation.php) ----
-// api_key in the URL ("must always appear in the URL"). The petroleum routes
-// and facets are not in the general docs; they were confirmed against the
-// API's own replies: weekly U.S. regular retail gasoline (pri/gnd, duoarea
-// NUS, product EPMR) and the daily WTI Cushing spot price (pri/spt, series RWTC).
-// Rows are response.data[] with period, value (a string), units and
-// series-description.
+// ---- 4. EIA's gasoline and oil prices, read through FRED ----
+// EIA's own API refused every read from Vercel from 2026-12-30 (HTTP 403,
+// "Access Denied"). FRED republishes the same EIA series, usually within a
+// day: the weekly U.S. regular retail gasoline price (GASREGW) and the daily
+// WTI Cushing spot price (DCOILWTICO).
 
-export interface EiaRow {
-  period: string;
-  value: number;
-  units: string;
-  description: string;
-}
-
-export function parseEia(j: { response?: { data?: { period?: string; value?: string | number | null; units?: string; "series-description"?: string }[] } }): EiaRow[] {
-  return (j.response?.data ?? [])
-    .map((d) => ({ period: d.period ?? "", value: num(d.value === null || d.value === undefined ? null : String(d.value)), units: d.units ?? "", description: d["series-description"] ?? "" }))
-    .filter((r): r is EiaRow => r.value !== null && /^\d{4}-\d{2}-\d{2}$/.test(r.period));
-}
-
-export const EIA_SERIES = {
-  gasoline: { route: "petroleum/pri/gnd", frequency: "weekly", facets: "facets[duoarea][]=NUS&facets[product][]=EPMR", subject: "us.gasoline.regular", page: "https://www.eia.gov/petroleum/gasdiesel/" },
-  wti: { route: "petroleum/pri/spt", frequency: "daily", facets: "facets[series][]=RWTC", subject: "oil.wti.spot", page: "https://www.eia.gov/dnav/pet/hist/RWTCD.htm" },
+export const FUEL_SERIES = {
+  gasoline: { id: "GASREGW", unit: "$/GAL", subject: "us.gasoline.regular" },
+  wti: { id: "DCOILWTICO", unit: "$/BBL", subject: "oil.wti.spot" },
 } as const;
-
-export async function fetchEia(key: string, which: keyof typeof EIA_SERIES, opts: GetOptions, length = 10): Promise<EiaRow[]> {
-  const s = EIA_SERIES[which];
-  const url = `https://api.eia.gov/v2/${s.route}/data/?api_key=${encodeURIComponent(key)}&frequency=${s.frequency}&data[0]=value&${s.facets}&sort[0][column]=period&sort[0][direction]=desc&length=${length}`;
-  return parseEia(await getJson(url, { timeoutMs: 35_000, ...opts }));
-}
 
 // ---- 5. NOAA NCEI Climate Data Online v2 (cdo-web/webservices/v2) ----
 // Header "token: <token>"; five requests a second, 10,000 a day.

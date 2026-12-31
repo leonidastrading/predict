@@ -134,7 +134,7 @@ refuses unregistered callers from shared addresses.
 - Keyed sources (`src/sources/keyed.ts`, `src/jobs/keyed.ts`, hourly cron, each
   service on its own schedule with its own Source Health line, logged only):
   BEA GDP (table T10101), Census advance retail sales (MARTS), EIA gasoline and
-  WTI, NOAA daily station highs and lows (checked against the Weather Service
+  WTI prices (read through FRED, since EIA's own API refuses Vercel), NOAA daily station highs and lows (checked against the Weather Service
   climate reports), Metaculus community forecasts (matched to watched markets
   like PredictIt and Manifold), Congress.gov bill actions, CourtListener
   Supreme Court opinions, YouTube views for videos named in market rules, and

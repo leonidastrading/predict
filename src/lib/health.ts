@@ -54,7 +54,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   "fees.polyus": "Polymarket US fee model against real fills (not checkable: no fee on trade records)",
   "keyed.bea": "BEA: GDP as published (needs BEA_API_KEY)",
   "keyed.census": "Census: advance monthly retail sales (needs CENSUS_API_KEY)",
-  "keyed.eia": "EIA: weekly gasoline price and daily WTI oil price (needs EIA_API_KEY)",
+  "keyed.eia": "EIA weekly gasoline price and daily WTI oil price, read through FRED (needs FRED_API_KEY)",
   "keyed.noaa": "NOAA daily station highs and lows, checked against the Weather Service reports (needs NOAA_CDO_TOKEN)",
   "keyed.metaculus": "Metaculus community forecasts matched to watched markets (needs METACULUS_API_TOKEN)",
   "keyed.congress": "Congress.gov: bills with new actions (needs DATA_GOV_API_KEY)",

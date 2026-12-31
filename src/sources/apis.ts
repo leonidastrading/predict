@@ -128,6 +128,12 @@ export async function fetchFredFirstReleases(
   return parseFred(await getJson(url, opts));
 }
 
+/** The newest values of a series as published today, newest first. */
+export async function fetchFredLatest(seriesId: string, opts: GetOptions, limit: number, env: Env = process.env): Promise<FredObs[]> {
+  const url = `${FRED_OBS}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(env[FRED_KEY]!.trim())}&file_type=json&sort_order=desc&limit=${limit}`;
+  return parseFred(await getJson(url, opts));
+}
+
 /**
  * A series as it stood on one vintage date (realtime_start = realtime_end =
  * that day), for observations from `from` to `to`. FRED refuses percent

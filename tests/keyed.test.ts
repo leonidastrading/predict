@@ -7,7 +7,6 @@ import {
   parseBeaGdp,
   parseBills,
   parseCdoData,
-  parseEia,
   parseMarts,
   parseMetaculus,
   parseOdds,
@@ -25,7 +24,7 @@ import { isDue, KEYED_ORDER, KEYED_RULES, runOrder } from "@/jobs/keyed";
 
 describe("keys", () => {
   it("reads a key from its variable, without quotes, and never leaks it in a message", () => {
-    const env = { BEA_API_KEY: ' "ABCDEF-123456" ', EIA_API_KEY: "zzzzzzzzzz" };
+    const env = { BEA_API_KEY: ' "ABCDEF-123456" ', FRED_API_KEY: "zzzzzzzzzz" };
     expect(keyFor("bea", env)).toBe("ABCDEF-123456");
     expect(keyFor("census", env)).toBeNull();
     expect(scrubKeys("HTTP 403 from x: bad key ABCDEF-123456 and zzzzzzzzzz", env)).toBe("HTTP 403 from x: bad key [key] and [key]");
@@ -91,13 +90,6 @@ describe("Census retail", () => {
   });
   it("says which columns it lacked", () => {
     expect(() => parseMarts([["cell_value"], ["1"]])).toThrow(/lacks expected columns/);
-  });
-});
-
-describe("EIA", () => {
-  it("reads period and string values", () => {
-    const rows = parseEia({ response: { data: [{ period: "2026-11-24", value: "3.071", units: "$/GAL", "series-description": "U.S. Regular All Formulations Retail Gasoline Prices (Dollars per Gallon)" }, { period: "2026-11-17", value: null }] } });
-    expect(rows).toEqual([{ period: "2026-11-24", value: 3.071, units: "$/GAL", description: "U.S. Regular All Formulations Retail Gasoline Prices (Dollars per Gallon)" }]);
   });
 });
 

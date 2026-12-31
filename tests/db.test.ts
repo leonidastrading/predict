@@ -703,3 +703,41 @@ describe("markets whose rules mention YouTube", () => {
     expect((await youTubeMarkets(ctx, state)).map((r) => r.market_id)).toEqual(["c"]);
   });
 });
+
+describe("EIA's gasoline and oil prices through FRED", () => {
+  it("saves each price once, skips holidays, never shows the key, and leaves the other keyed sources alone", async () => {
+    const { keyedJob, KEYED_ORDER } = await import("@/jobs/keyed");
+    const obs: Record<string, [string, string][]> = {
+      GASREGW: [["2026-12-28", "3.318"], ["2026-12-21", "3.324"]],
+      DCOILWTICO: [["2026-12-28", "82.42"], ["2026-12-25", "."], ["2026-12-24", "83.18"]],
+    };
+    const asked: string[] = [];
+    const realFetch = globalThis.fetch;
+    const realKey = process.env.FRED_API_KEY;
+    process.env.FRED_API_KEY = "test-key-123456";
+    globalThis.fetch = (async (u: string | URL | Request) => {
+      const url = new URL(String(u instanceof Request ? u.url : u));
+      asked.push(url.hostname);
+      const id = url.searchParams.get("series_id")!;
+      return Response.json({ observations: obs[id]!.map(([date, value]) => ({ date, value, realtime_start: "2026-12-31" })) });
+    }) as typeof fetch;
+    try {
+      // Every other service was read a moment ago, so only this one is due.
+      const services = Object.fromEntries(KEYED_ORDER.filter((s) => s !== "eia").map((s) => [s, { lastTriedAt: Date.now() }]));
+      const run = () =>
+        keyedJob({ job: "t", deadline: Date.now() + 60_000, timeLeft: () => 60_000, hasTime: () => true, state: { services: { ...services } }, saveState: async () => {}, retries: 0, onRetry: () => {} });
+      const first = await run();
+      expect(first.health).toEqual([{ source: "keyed.eia", ok: true, detail: { read: 4, newOrChanged: 4, from: "FRED", latest: { gasoline: "2026-12-28: 3.318 $/GAL", wti: "2026-12-28: 82.42 $/BBL" } } }]);
+      expect((await run()).health![0]!.detail).toMatchObject({ read: 4, newOrChanged: 0 });
+      expect(new Set(asked)).toEqual(new Set(["api.stlouisfed.org"]));
+      const rows = await q("SELECT source, subject, value::float8 AS value, unit, url FROM actuals WHERE source LIKE 'fred.%' ORDER BY id");
+      expect(rows).toHaveLength(4);
+      expect(rows[0]).toEqual({ source: "fred.gasoline", subject: "us.gasoline.regular:2026-12-28", value: 3.318, unit: "$/GAL", url: "https://fred.stlouisfed.org/series/GASREGW" });
+      expect(JSON.stringify([first, rows])).not.toContain("test-key");
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realKey === undefined) delete process.env.FRED_API_KEY;
+      else process.env.FRED_API_KEY = realKey;
+    }
+  });
+});
